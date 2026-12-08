@@ -93,10 +93,11 @@ export function buildGenericVideoButtonScript(labels: VideoButtonLabels): string
       var j = cur && jobs[cur];
       if (j && j.state === 'preparing') menu.appendChild(msg(L.preparing));
       if (j && j.state === 'merging') menu.appendChild(msg(L.merging));
+      if (j && j.state === 'failed' && j.refused) menu.appendChild(msg(L.refused, 'err'));
       var f = cur && formats[cur];
       if (!f || f.state === 'loading') { menu.appendChild(msg(L.loading)); return; }
       if (f.state === 'err') {
-        menu.appendChild(msg(f.drm ? L.drm : (f.live ? L.live : L.listFailed), 'err'));
+        menu.appendChild(msg(f.drm ? L.drm : (f.live ? L.live : (f.refused ? L.refused : L.listFailed)), 'err'));
         if (!f.drm && !f.live) menu.appendChild(item(L.retry, '', '', function(){ formats[cur] = null; ask(); render(); }));
         return;
       }
@@ -119,6 +120,15 @@ export function buildGenericVideoButtonScript(labels: VideoButtonLabels): string
       // fato carregou esse endereço; num feed, separa este vídeo dos que vêm depois.
       var src = target && /^https?:/i.test(target.currentSrc || '') ? target.currentSrc : '';
       send({ op: 'formats', v: cur, url: cur, src: src });
+      // Rede de segurança: se a resposta nunca chega (o main recusou ou travou), depois de
+      // 100 s mostra "não deu" com "Tentar de novo" em vez de "Procurando…" pra sempre.
+      var asked = cur, mine = formats[cur];
+      setTimeout(function(){
+        if (formats[asked] === mine && mine.state === 'loading') {
+          formats[asked] = { state: 'err' };
+          if (asked === cur && open) render();
+        }
+      }, 100000);
     };
     var close = function(){
       open = false; box.classList.remove('bah-open'); note = null; clearTimeout(closeTimer);
@@ -259,13 +269,13 @@ export function buildGenericVideoButtonScript(labels: VideoButtonLabels): string
       refresh: refresh,
       onFormats: function(p){
         if (!p || !p.v) return;
-        formats[p.v] = p.ok ? { state: 'ok', list: p.choices || [] } : { state: 'err', live: !!p.live, drm: !!p.drm };
+        formats[p.v] = p.ok ? { state: 'ok', list: p.choices || [] } : { state: 'err', live: !!p.live, drm: !!p.drm, refused: !!p.refused };
         if (p.v === cur && open) render();
       },
       onJob: function(p){
         if (!p || !p.v) return;
         var j = jobs[p.v] || (jobs[p.v] = { key: p.key, state: 'started', pct: 0 });
-        j.state = p.state;
+        j.state = p.state; j.refused = !!p.refused;
         if (typeof p.pct === 'number') j.pct = p.pct;
         // 'handoff' = arquivo direto entregue à lista de Downloads (ela mostra o progresso).
         if (p.state === 'cancelled' || p.state === 'handoff') delete jobs[p.v];

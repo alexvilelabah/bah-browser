@@ -24,6 +24,16 @@ export interface VideoChoices {
 const YT_ID = /^[A-Za-z0-9_-]{11}$/;
 
 /** Id do vídeo de uma página do YouTube (watch, shorts, live, embed, youtu.be) — ou null. */
+/** O site recusou o pedido (checagem de robô ou pedidos demais). Só muda o aviso: o Bah não contorna. */
+export function looksRefused(err?: string): boolean {
+  return /confirm you.{1,6}re not a bot|HTTP Error 429|Too Many Requests/i.test(err || '');
+}
+
+/** Erro do yt-dlp pro registro: uma linha, sem id do vídeo nem endereço (não vira histórico). */
+export function videoErrorForLog(err?: string): string {
+  return String(err || 'unknown error').replace(/https?:\/\/\S+/gi, '<url>').replace(/(\[[^\]]+\]) [^\s:]+:/g, '$1').replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
 export function youtubeVideoId(raw: string): string | null {
   let u: URL;
   try { u = new URL(raw); } catch { return null; }

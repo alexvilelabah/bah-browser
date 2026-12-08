@@ -19,6 +19,7 @@ export interface VideoButtonLabels {
   audio: string;       // só áudio (MP3)
   started: string;     // "Baixando {q}…" — {q} = resolução escolhida
   listFailed: string;  // não deu pra ler as resoluções
+  refused: string;     // o site recusou o pedido (checagem de robô)
   live: string;        // transmissão ao vivo não dá
   retry: string;
   preparing: string;   // 1ª vez: baixando o motor
@@ -38,6 +39,7 @@ export const DEFAULT_VIDEO_BUTTON_LABELS: VideoButtonLabels = {
   audio: 'Audio only (MP3)',
   started: 'Downloading {q}. Follow it in Downloads (⬇ at the top).',
   listFailed: 'Couldn\'t read this video\'s resolutions.',
+  refused: 'The site refused the request for now. Try again in a little while.',
   live: 'Live streams can\'t be downloaded.',
   retry: 'Try again',
   preparing: 'Getting ready (first time only)…',
@@ -168,10 +170,11 @@ export function buildVideoButtonScript(labels: VideoButtonLabels): string {
       var j = cur && jobs[cur];
       if (j && j.state === 'preparing') menu.appendChild(msg(L.preparing));
       if (j && j.state === 'merging') menu.appendChild(msg(L.merging));
+      if (j && j.state === 'failed' && j.refused) menu.appendChild(msg(L.refused, 'err'));
       var f = cur && formats[cur];
       if (!f || f.state === 'loading') { menu.appendChild(msg(L.loading)); return; }
       if (f.state === 'err') {
-        menu.appendChild(msg(f.live ? L.live : L.listFailed, 'err'));
+        menu.appendChild(msg(f.live ? L.live : (f.refused ? L.refused : L.listFailed), 'err'));
         if (!f.live) menu.appendChild(item(L.retry, '', '', function(){ formats[cur] = null; ask(); render(); }));
         return;
       }
@@ -240,13 +243,13 @@ export function buildVideoButtonScript(labels: VideoButtonLabels): string {
       refresh: refresh,
       onFormats: function(p){
         if (!p || !p.v) return;
-        formats[p.v] = p.ok ? { state: 'ok', list: p.choices || [] } : { state: 'err', live: !!p.live };
+        formats[p.v] = p.ok ? { state: 'ok', list: p.choices || [] } : { state: 'err', live: !!p.live, refused: !!p.refused };
         if (p.v === cur && open) render();
       },
       onJob: function(p){
         if (!p || !p.v) return;
         var j = jobs[p.v] || (jobs[p.v] = { key: p.key, state: 'started', pct: 0 });
-        j.state = p.state;
+        j.state = p.state; j.refused = !!p.refused;
         if (typeof p.pct === 'number') j.pct = p.pct;
         if (p.state === 'cancelled') delete jobs[p.v];
         if (p.v === cur) { paint(); if (open) render(); }

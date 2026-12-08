@@ -14,7 +14,7 @@ import { app, ipcMain, shell, webContents, webFrameMain, type BrowserWindow, typ
 import fs from 'fs';
 import path from 'path';
 import { downloadVideo, fetchVideoInfo, type VideoDownloadProgress } from './media-downloader';
-import { buildVideoChoices, formatBytes, PartsProgress, youtubeVideoId, youtubeWatchUrl, type VideoChoice } from './video-formats';
+import { buildVideoChoices, formatBytes, looksRefused, PartsProgress, videoErrorForLog, youtubeVideoId, youtubeWatchUrl, type VideoChoice } from './video-formats';
 import { buildVideoButtonScript, DEFAULT_VIDEO_BUTTON_LABELS, sanitizeVideoButtonLabels, type VideoButtonLabels } from './video-button-script';
 import { buildGenericVideoButtonScript } from './generic-video-button-script';
 import { classifyMediaResponse, MediaLog, sameSite, siteOf, toNetscapeCookies, type SniffedMedia } from './media-sniff';
@@ -93,6 +93,15 @@ export function setupVideoButton(deps: Deps) {
   try {
     for (const f of fs.readdirSync(tmpDir)) if (/^ck-.*\.txt$/.test(f)) { try { fs.unlinkSync(path.join(tmpDir, f)); } catch {} }
   } catch {}
+
+  // Por que falhou, no agent.log: só o site e o erro, nunca qual vídeo.
+  const logFailure = (what: string, url: string, err?: string) => {
+    let host = '';
+    try { host = new URL(url).hostname; } catch {}
+    const line = `[Video] ${what} failed on ${host}: ${videoErrorForLog(err)}`;
+    console.warn(line);
+    try { fs.appendFileSync(path.join(app.getPath('userData'), 'agent.log'), `${new Date().toISOString()} ${line}\n`); } catch {}
+  };
 
   const toRenderer = (payload: Record<string, unknown>) => {
     try { deps.getMainWindow()?.webContents.send('agent:download-event', { kind: 'video', ...payload }); } catch {}
@@ -205,13 +214,13 @@ export function setupVideoButton(deps: Deps) {
       .catch((e): Choices => ({ ok: false, error: String(e?.message ?? e) }));
     infoCache.set(cacheKey, { at: Date.now(), p });
     // Erro não fica em cache: "Tentar de novo" tem que tentar de verdade.
-    p.then((r) => { if (!r.ok && !r.live && !r.drm) infoCache.delete(cacheKey); });
+    p.then((r) => { if (!r.ok && !r.live && !r.drm) { infoCache.delete(cacheKey); logFailure('list', t.url, r.error); } });
     return p;
   };
 
   const presentable = (c: Choices) => c.ok
     ? { ok: true, choices: (c.choices || []).map(x => ({ key: x.key, kind: x.kind, label: x.label, hint: x.hint, size: formatBytes(x.approxBytes, labels.dec) })) }
-    : { ok: false, live: !!c.live, drm: !!c.drm };
+    : { ok: false, live: !!c.live, drm: !!c.drm, refused: looksRefused(c.error) };
 
   // Pedaços de um download cancelado/falho. O Windows pode segurar o arquivo por um
   // instante depois que o processo morre — tenta de novo algumas vezes.
@@ -303,8 +312,10 @@ export function setupVideoButton(deps: Deps) {
         jobPage(job, { state: 'cancelled' });
       } else {
         job.state = 'failed';
-        toRenderer({ id, state: 'failed', reason: r.error });
-        jobPage(job, { state: 'failed' });
+        logFailure('download', target.url, r.error);
+        const refused = looksRefused(r.error);
+        toRenderer({ id, state: 'failed', reason: refused ? labels.refused : r.error });
+        jobPage(job, { state: 'failed', refused });
       }
     }).catch((e) => {
       job.state = 'failed';
@@ -369,7 +380,14 @@ export function setupVideoButton(deps: Deps) {
     try { frameUrl = frame && !frame.isDestroyed() ? frame.url : ''; } catch {}
     frameUrl = frameUrl || wc.getURL();
     const t = resolveTarget(msg, frameUrl);
-    if (!t) return;
+    if (!t) {
+      // Pedido recusado (vídeo de outro site, link comprido demais): responde "não deu" na hora,
+      // senão a página fica em "Procurando…" até a rede de segurança dela.
+      if (msg?.op === 'formats' && typeof msg.v === 'string' && msg.v.length <= 65536) {
+        callPage(frame || wc.mainFrame, 'onFormats', { v: msg.v, ok: false, live: false, drm: false });
+      }
+      return;
+    }
     const replyFrame = frame || wc.mainFrame;
     // Aba com proxy: o aviso "sai sem a VPN" só abre com clique de verdade (página não abre sozinha).
     const direct = async (): Promise<boolean> => {
