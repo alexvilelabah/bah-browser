@@ -3110,7 +3110,7 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
   ipcMain.handle('adblock:set-enabled', (_e, on: boolean) => {
     userAdblockPref = !!on;
     saveAdblockPref(userAdblockPref);
-    applyAdblockState(userAdblockPref);
+    evalAdblockForHost('');   // religar estando no YouTube/Google continua respeitando a exceção
     return { enabled: userAdblockPref };
   });
   ipcMain.handle('youtube:set-skip-ads', (_e, on: boolean) => {
@@ -3312,6 +3312,10 @@ async function setupAdblock(): Promise<void> {
     if (loadAdblockPref()) {
       enableAdblockInSession(blocker, persistSession);
       enableAdblockInSession(blocker, incognitoSession());
+      // O Bah pode ter aberto já no YouTube/Google enquanto as listas baixavam: o aviso de host
+      // chegou sem bloqueador pra desligar. Reavalia agora, senão o bloqueio fica ligado num site
+      // da lista de exceções até o endereço mudar (os Shorts travavam no mesmo vídeo).
+      reavaliarAdblock?.();
     }
 
     console.log('[Adblock] Engine ready (EasyList + EasyPrivacy + cosmetic + cookie/annoyance lists)');
