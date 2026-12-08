@@ -1,6 +1,6 @@
 {
   "name": "bah-browser",
-  "version": "1.9.4",
+  "version": "1.9.5",
   "description": "Open-source AI browser agent — navigate and manipulate the web with natural language",
   "author": {
     "name": "Alex Vilela",
@@ -48,7 +48,7 @@
     "@types/uuid": "^10.0.0",
     "@vitejs/plugin-react": "^4.3.0",
     "concurrently": "^9.1.0",
-    "electron": "github:castlabs/electron-releases#v44.5.1+wvcus",
+    "electron": "github:castlabs/electron-releases#v44.11.6+wvcus",
     "electron-builder": "^25.1.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",

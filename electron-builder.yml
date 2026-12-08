@@ -5,7 +5,7 @@ afterPack: build/afterPack.js
 # o .exe (ícone/versão) depois do afterPack, e isso invalidava a assinatura.
 afterSign: build/afterSign.js
 # Usa o Electron que o npm JÁ baixou em node_modules, em vez de buscar no GitHub oficial.
-# Obrigatório porque rodamos o fork da castLabs (44.5.1+wvcus, com Widevine pra Netflix):
+# Obrigatório porque rodamos o fork da castLabs (44.11.6+wvcus, com Widevine pra Netflix):
 # essa versão não existe em github.com/electron/electron, e sem isto o build morre em 404.
 electronDist: node_modules/electron/dist
 # Os módulos nativos (webtorrent, e o @napi-rs/canvas do pdf-parse) são N-API com binários
