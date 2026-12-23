@@ -2177,6 +2177,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               const submittedYouTubeComments = new Set<string>();
               // Recovery manager — detects blockers (login, captcha, paywall, overlay, etc.)
               const recovery = new AgentRecoveryManager();
+              let playlistFixAsked = false;   // já pediu pra IA trocar músicas que não existem?
               // Does the command explicitly reference a specific site?
               const commandMentionsDomain = (url: string): boolean => {
                 try {
@@ -3697,7 +3698,12 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       // Dedup: duas buscas parecidas podem resolver pro MESMO vídeo — repetido
                       // na lista, o passo de salvar clicaria a linha já marcada e REMOVERIA.
                       ids = [...new Set(ok.map(r => r.id as string))];
-                      if (ids.length < 2) plFail = `Only found ${ids.length} video(s) of the ${songs.length} songs — cannot build the playlist.`;
+                      // Música que não existe (a IA inventou): volta UMA vez pra ela trocar por músicas reais.
+                      const missing = resolved.filter(r => !r.id).map(r => r.query).filter(Boolean);
+                      if (missing.length && aiDrive && !playlistFixAsked) {
+                        playlistFixAsked = true;
+                        plFail = `Not found on YouTube (these songs probably do not exist): ${missing.slice(0, 20).join('; ')}. Nothing was created yet. Send create_playlist again with the FULL list, keeping the other songs and replacing only these with real, well-known songs. If the USER named one of them, keep it as it is.`;
+                      } else if (ids.length < 2) plFail = `Only found ${ids.length} video(s) of the ${songs.length} songs — cannot build the playlist.`;
                     } else if (plArtist.length >= 2) {
                       const wantN = Math.min(Math.max(Number((action as any).count) || 10, 2), 50);
                       wanted = wantN;

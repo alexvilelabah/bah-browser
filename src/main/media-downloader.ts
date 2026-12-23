@@ -12,7 +12,7 @@ import https from 'https';
 import { StringDecoder } from 'string_decoder';
 import { selectorArgs } from './video-formats';
 import { getDownloadDir } from './download-dir';
-import { parseSearchLine, titleMatches, YT_SEARCH_PRINT } from '../shared/yt-search';
+import { matchesSong, parseSearchLine, type SearchHit, YT_SEARCH_PRINT } from '../shared/yt-search';
 
 const IS_WIN = process.platform === 'win32';
 const EXE = IS_WIN ? '.exe' : '';
@@ -413,7 +413,7 @@ export async function fetchVideoInfo(url: string, access?: SiteAccess & { firstO
  * Lê só a lista da pesquisa (id, duração, título) e fica com o primeiro que não é Short,
  * mix longo nem live. ~3s.
  */
-export async function resolveTopVideo(query: string): Promise<{ ok: boolean; url?: string; id?: string; title?: string; error?: string }> {
+export async function resolveTopVideo(query: string, strict = false): Promise<{ ok: boolean; url?: string; id?: string; title?: string; error?: string }> {
   const q = (query || '').trim();
   if (!q) return { ok: false, error: 'empty search' };
   let bin: string;
@@ -427,8 +427,8 @@ export async function resolveTopVideo(query: string): Promise<{ ok: boolean; url
     ];
     let buf = '';
     let done = false;
-    const hits = () => buf.split('\n').slice(0, -1).map(parseSearchLine).filter((h): h is { id: string; title: string } => !!h);
-    const found = (h: { id: string; title: string }) => ({ ok: true, ...h, url: `https://www.youtube.com/watch?v=${h.id}` });
+    const hits = () => buf.split('\n').slice(0, -1).map(parseSearchLine).filter((h): h is SearchHit => !!h);
+    const found = (h: SearchHit) => ({ ok: true, id: h.id, title: h.title, url: `https://www.youtube.com/watch?v=${h.id}` });
     const child = spawn(bin, args, { windowsHide: true });
     const finish = (r: { ok: boolean; url?: string; id?: string; title?: string; error?: string }) => {
       if (done) return; done = true;
@@ -438,13 +438,14 @@ export async function resolveTopVideo(query: string): Promise<{ ok: boolean; url
     child.stdout.on('data', (d) => {
       buf += d.toString();
       // Só linhas completas: o último pedaço pode estar cortado no meio do título.
-      const hit = hits().find(h => titleMatches(q, h.title));
+      const hit = hits().find(h => matchesSong(q, h));
       if (hit) finish(found(hit));
     });
     child.on('error', (e) => finish({ ok: false, error: String((e as any)?.message ?? e) }));
-    // Nenhum título combinou (ex.: escrito em outro alfabeto): vale o 1º resultado, como antes.
-    child.on('close', () => finish(hits()[0] ? found(hits()[0]) : { ok: false, error: 'no suitable video found' }));
-    setTimeout(() => finish(hits()[0] ? found(hits()[0]) : { ok: false, error: 'timeout resolving the video' }), 15_000);
+    // Nenhum combinou: "abre um vídeo de X" fica com o 1º resultado; música de playlist (strict) não
+    // entra — provavelmente a IA inventou, e o 1º resultado seria um vídeo qualquer.
+    child.on('close', () => finish(!strict && hits()[0] ? found(hits()[0]) : { ok: false, error: 'no suitable video found' }));
+    setTimeout(() => finish(!strict && hits()[0] ? found(hits()[0]) : { ok: false, error: 'timeout resolving the video' }), 15_000);
   });
 }
 
@@ -488,7 +489,7 @@ export async function resolveTopNVideos(
         const hit = parseSearchLine(line);
         if (hit && !seen.has(hit.id)) {
           seen.add(hit.id);
-          videos.push({ ...hit, url: `https://www.youtube.com/watch?v=${hit.id}` });
+          videos.push({ id: hit.id, title: hit.title, url: `https://www.youtube.com/watch?v=${hit.id}` });
           if (videos.length >= count) finish();
         }
       }
@@ -513,7 +514,7 @@ export async function resolveTopVideos(
     while (next < queries.length) {
       const idx = next++;
       try {
-        const r = await resolveTopVideo(queries[idx]);
+        const r = await resolveTopVideo(queries[idx], true);
         if (r.ok && r.id) { out[idx].id = r.id; out[idx].title = r.title; }
       } catch { /* deixa sem id; o chamador filtra */ }
     }
