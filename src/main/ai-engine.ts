@@ -15,6 +15,7 @@ import {
   LOCAL_FIRST_CHUNK_MS, LOCAL_TOTAL_MS, LOCAL_INACTIVITY_MS,
   CLOUD_FIRST_CHUNK_MS, CLOUD_BODY_MS, CLOUD_INACTIVITY_MS,
 } from './cancellable-fetch';
+import { wellFormed } from '../shared/well-formed';
 import { ThinkingBudget, LOCAL_SERVER_THINK_TOKENS } from './thinking-budget';
 import { chooseDeepSeekModel, isModelMissingError, DEEPSEEK_FLASH_IDS } from './deepseek-models';
 import { clampWindow, outputBudget as _outputBudget, ollamaAutoNumCtx, ollamaThink, recoverOutputBudget, fitOutputToWindow } from './local-providers';
@@ -856,7 +857,7 @@ export class AIEngine {
         'x-api-key': this.apiKey,
         'anthropic-version': '2023-06-01',
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(body, wellFormed),
     }, 45000, signal);
 
     if (!res.ok) {
@@ -1016,7 +1017,7 @@ export class AIEngine {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
     const endpoint = `${this.baseUrl}/v1/chat/completions`;
-    const bodyJson = JSON.stringify(body);
+    const bodyJson = JSON.stringify(body, wellFormed);
 
     const MAX_ATTEMPTS = 3;
     const appendLog = (line: string) => {
@@ -1314,7 +1315,7 @@ export class AIEngine {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${this.apiKey}`,
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(body, wellFormed),
     }, 45000, signal);
 
     if (!res.ok) {
@@ -1349,7 +1350,7 @@ export class AIEngine {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${this.apiKey}`,
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(body, wellFormed),
     }, 45000, signal);
 
     if (!res.ok) {
@@ -1453,7 +1454,7 @@ export class AIEngine {
     if (streaming) body.stream = true;
 
     const t0 = Date.now();
-    const bodyJson = JSON.stringify(body);
+    const bodyJson = JSON.stringify(body, wellFormed);
     const sizeKB = (bodyJson.length / 1024).toFixed(0);
     const logMsg1 = `[DeepSeek] → POST /v1/chat/completions (${sizeKB}KB, model=${model})`;
     console.log(logMsg1);
@@ -1539,7 +1540,7 @@ export class AIEngine {
         const retry = await fetchWithTimeout(`${this.baseUrl}/v1/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.apiKey}` },
-          body: JSON.stringify(body),
+          body: JSON.stringify(body, wellFormed),
         }, 45000, signal);
         if (retry.ok) { res = retry; }
         else throw new Error(`DeepSeek API error ${retry.status} (${model}): ${(await retry.text()).slice(0, 400)}`);
@@ -1748,7 +1749,7 @@ export class AIEngine {
       const cf = await fetchCancellable(`${this.baseUrl}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(body, wellFormed),
       }, { firstChunkMs, totalMs: streaming ? undefined : LOCAL_TOTAL_MS, signal, label: `Ollama ${model}` });
       res = cf.res;
       settle = cf.settle;
@@ -1784,7 +1785,7 @@ export class AIEngine {
         const retry = await fetchCancellable(`${this.baseUrl}/api/chat`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify(body, wellFormed),
         }, { firstChunkMs, totalMs: streaming ? undefined : LOCAL_TOTAL_MS, signal, label: `Ollama ${model} (no-think)` });
         res = retry.res;
         settle = retry.settle;

@@ -439,6 +439,10 @@ export function recoveryInstruction(v: RecoveryVerdict): string {
       parts.push('INSTRUCTION: Go back to the previous page. Do NOT stay on this page.');
       break;
     case 'search_alternative':
+      if (v.blocker === 'not_found') {
+        parts.push('INSTRUCTION: This exact page does not exist or is unavailable, but the site itself works. Use another page or the search of this same site, or a different source. Do NOT open this same URL again.');
+        break;
+      }
       parts.push('INSTRUCTION: ABANDON this site immediately. Navigate to a different source (use Google, Wikipedia, or another trusted site). Do NOT try again on this domain.');
       break;
     case 'ask_user':
@@ -497,7 +501,8 @@ export class AgentRecoveryManager {
     const verdict = diagnose(fullInput);
 
     // Side effects
-    if (verdict.decision === 'search_alternative' || verdict.decision === 'abort') {
+    // Página que não existe (404) é problema do ENDEREÇO, não do site: não bloqueia o domínio.
+    if ((verdict.decision === 'search_alternative' && verdict.blocker !== 'not_found') || verdict.decision === 'abort') {
       this.blockDomain(input.url);
     }
     if (verdict.decision === 'close_popup') {
