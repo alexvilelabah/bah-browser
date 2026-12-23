@@ -1316,7 +1316,8 @@ function createWindow(): void {
       recent.push(now);
       popupTimes.set(wc.id, recent);
       // Popup de aba anônima vira aba anônima (nunca escapa pra sessão normal).
-      mainWindow?.webContents.send('open-new-tab', stripTrackingParams(url), incognito ? { incognito: true } : undefined);
+      // fromWc: a tela decide se vai pra frente (não rouba a vista se foi a IA que clicou).
+      mainWindow?.webContents.send('open-new-tab', stripTrackingParams(url), { incognito: !!incognito, fromWc: wc.id });
       return { action: 'deny' };
     });
     // A janela de login NÃO é um <webview> e não passa por 'did-attach-webview' — nasce

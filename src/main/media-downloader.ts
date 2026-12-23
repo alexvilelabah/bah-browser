@@ -12,6 +12,7 @@ import https from 'https';
 import { StringDecoder } from 'string_decoder';
 import { selectorArgs } from './video-formats';
 import { getDownloadDir } from './download-dir';
+import { parseSearchLine, titleMatches, YT_SEARCH_PRINT } from '../shared/yt-search';
 
 const IS_WIN = process.platform === 'win32';
 const EXE = IS_WIN ? '.exe' : '';
@@ -409,24 +410,25 @@ export async function fetchVideoInfo(url: string, access?: SiteAccess & { firstO
 /**
  * Resolve uma busca → o 1º VÍDEO DE VERDADE (pula Shorts via filtro de duração) SEM
  * baixar nada. Usado pelo "open_video": "mostre um vídeo de X" → abre esse vídeo tocando.
- * Pega os primeiros resultados, deixa o yt-dlp checar a duração de cada um (Short < 60s
- * é rejeitado), imprime id+título do primeiro que passa e encerra. ~2-4s.
+ * Lê só a lista da pesquisa (id, duração, título) e fica com o primeiro que não é Short,
+ * mix longo nem live. ~3s.
  */
 export async function resolveTopVideo(query: string): Promise<{ ok: boolean; url?: string; id?: string; title?: string; error?: string }> {
   const q = (query || '').trim();
   if (!q) return { ok: false, error: 'empty search' };
   let bin: string;
   try { bin = await ensureYtDlp(); } catch (e: any) { return { ok: false, error: `yt-dlp unavailable: ${e?.message ?? e}` }; }
-  const DURATION = 'duration >= 60 & duration <= 2400';   // pula Shorts (<1min); teto 40min (evita mixes/lives)
   return new Promise((resolve) => {
     const args = [
       `ytsearch8:${q}`,
-      '--match-filter', DURATION,
+      '--flat-playlist',   // só a pesquisa; a duração é conferida em parseSearchLine
       '--no-download', '--no-warnings', '--no-color', '--ignore-errors',
-      '--print', '%(id)s\t%(title)s',
+      '--encoding', 'utf-8', '--print', YT_SEARCH_PRINT,   // sem isto o Windows estraga os acentos
     ];
     let buf = '';
     let done = false;
+    const hits = () => buf.split('\n').slice(0, -1).map(parseSearchLine).filter((h): h is { id: string; title: string } => !!h);
+    const found = (h: { id: string; title: string }) => ({ ok: true, ...h, url: `https://www.youtube.com/watch?v=${h.id}` });
     const child = spawn(bin, args, { windowsHide: true });
     const finish = (r: { ok: boolean; url?: string; id?: string; title?: string; error?: string }) => {
       if (done) return; done = true;
@@ -435,17 +437,14 @@ export async function resolveTopVideo(query: string): Promise<{ ok: boolean; url
     };
     child.stdout.on('data', (d) => {
       buf += d.toString();
-      const line = buf.split(/\r?\n/).map(l => l.trim()).find(l => /^[A-Za-z0-9_-]{6,}\t/.test(l));
-      if (line) {
-        const tab = line.indexOf('\t');
-        const id = line.slice(0, tab);
-        const title = line.slice(tab + 1);
-        finish({ ok: true, id, title, url: `https://www.youtube.com/watch?v=${id}` });
-      }
+      // Só linhas completas: o último pedaço pode estar cortado no meio do título.
+      const hit = hits().find(h => titleMatches(q, h.title));
+      if (hit) finish(found(hit));
     });
     child.on('error', (e) => finish({ ok: false, error: String((e as any)?.message ?? e) }));
-    child.on('close', () => finish({ ok: false, error: 'no suitable video found' }));
-    setTimeout(() => finish({ ok: false, error: 'timeout resolving the video' }), 15_000);
+    // Nenhum título combinou (ex.: escrito em outro alfabeto): vale o 1º resultado, como antes.
+    child.on('close', () => finish(hits()[0] ? found(hits()[0]) : { ok: false, error: 'no suitable video found' }));
+    setTimeout(() => finish(hits()[0] ? found(hits()[0]) : { ok: false, error: 'timeout resolving the video' }), 15_000);
   });
 }
 
@@ -463,14 +462,13 @@ export async function resolveTopNVideos(
   if (!q) return { ok: false, videos: [], error: 'empty search' };
   let bin: string;
   try { bin = await ensureYtDlp(); } catch (e: any) { return { ok: false, videos: [], error: `yt-dlp unavailable: ${e?.message ?? e}` }; }
-  const DURATION = 'duration >= 60 & duration <= 2400';   // pula Shorts (<1min); teto 40min
   const pool = Math.min(count * 3 + 4, 40);               // oversample pra descartar Shorts/inválidos
   return new Promise((resolve) => {
     const args = [
       `ytsearch${pool}:${q}`,
-      '--match-filter', DURATION,
+      '--flat-playlist',   // só a pesquisa; a duração é conferida em parseSearchLine
       '--no-download', '--no-warnings', '--no-color', '--ignore-errors',
-      '--print', '%(id)s\t%(title)s',
+      '--encoding', 'utf-8', '--print', YT_SEARCH_PRINT,   // sem isto o Windows estraga os acentos
     ];
     let buf = '';
     let done = false;
@@ -487,10 +485,10 @@ export async function resolveTopNVideos(
       let nl: number;
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
-        const m = /^([A-Za-z0-9_-]{6,})\t(.*)$/.exec(line);
-        if (m && !seen.has(m[1])) {
-          seen.add(m[1]);
-          videos.push({ id: m[1], title: m[2], url: `https://www.youtube.com/watch?v=${m[1]}` });
+        const hit = parseSearchLine(line);
+        if (hit && !seen.has(hit.id)) {
+          seen.add(hit.id);
+          videos.push({ ...hit, url: `https://www.youtube.com/watch?v=${hit.id}` });
           if (videos.length >= count) finish();
         }
       }

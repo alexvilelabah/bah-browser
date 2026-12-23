@@ -7,6 +7,7 @@ import { useTabStore } from './store';
 import TabBar, { type TabCommand } from './components/TabBar';
 import { useSiteMute } from './site-mute';
 import { closeOthersIds, closeRightIds, nextActiveAfterClose } from '../shared/tab-strip';
+import { parseSongList, songListPrompt, SONG_LIST_TIMEOUT_MS } from '../shared/playlist-songs';
 import AddressBar from './components/AddressBar';
 import { shortcut } from './platform';
 import AgentCommandBar, { AgentProgressEvent } from './components/AgentCommandBar';
@@ -145,7 +146,7 @@ declare global {
         [k: string]: any;
       }>;
       actionCancel?: (actionId: string) => Promise<any>;
-      onOpenNewTab?: (cb: (url: string, opts?: { incognito?: boolean }) => void) => void;
+      onOpenNewTab?: (cb: (url: string, opts?: { incognito?: boolean; fromWc?: number }) => void) => void;
       onOutsideOpen?: (cb: (p: { url: string; noScript: boolean; launch: boolean }) => void) => (() => void);
       outsideOpenReady?: () => void;
       defaultBrowserStatus?: () => Promise<{ platform: 'win32' | 'darwin' | 'other'; packaged: boolean; isDefault: boolean }>;
@@ -502,6 +503,14 @@ export default function App() {
     }
     // opts.incognito: popup/pesquisa saída de aba anônima ou "Abrir link em aba anônima" (main).
     offs.push(window.electronAPI?.onOpenNewTab?.((url: string, opts) => {
+      // Aba aberta pelo SITE em que a IA está trabalhando (muitas vezes propaganda): nasce atrás.
+      // Na frente ela levava a pessoa e o chat junto, e o pedido seguinte valia pra propaganda.
+      // Se a aba interessa, a IA a vê na lista de abas e troca com switch_tab.
+      if (taskRunningRef.current && opts?.fromWc != null) {
+        let agentWc: number | undefined;
+        try { agentWc = (webviewRefs.current.get(activeTabIdRef.current) as any)?.getWebContentsId?.(); } catch {}
+        if (agentWc === opts.fromWc) { store.addBackgroundTab(url, !!opts.incognito); return; }
+      }
       if (opts?.incognito) void openIncognitoTab(url);
       else store.addTab(url);
     }) as any);
@@ -3679,6 +3688,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     const songs = (action.songs || []).map(s => String(s).trim()).filter(Boolean).slice(0, 400);
                     const plArtist = String((action as any).artist || '').trim();
                     let ids: string[] = [];
+                    let wanted = songs.length;   // quantas foram PEDIDAS: é contra isso que o aviso final conta
                     let plFail = '';
                     if (songs.length >= 2) {
                       onProgress({ kind: 'status', message: `🎵 Building the playlist — finding ${songs.length} songs on YouTube (skipping Shorts)…` });
@@ -3690,6 +3700,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       if (ids.length < 2) plFail = `Only found ${ids.length} video(s) of the ${songs.length} songs — cannot build the playlist.`;
                     } else if (plArtist.length >= 2) {
                       const wantN = Math.min(Math.max(Number((action as any).count) || 10, 2), 50);
+                      wanted = wantN;
                       // CURADORIA sem depender do JSON de acao (que o gpt-oss erra): peco pro
                       // modelo so LISTAR os titulos — tarefa de texto simples, confiavel ate no
                       // modelo fraco (gpt-oss local, por exemplo). Depois a "mao" resolve cada
@@ -3698,13 +3709,11 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       onProgress({ kind: 'status', message: `🎵 Picking ${wantN} "${plArtist}" songs…` });
                       let vids: Array<{ id: string; title: string }> = [];
                       try {
-                        const listPrompt = `List exactly ${wantN} well-known songs by ${plArtist}. Output ONLY the song titles, one per line — no numbering, no commentary, no extra text.`;
-                        const lr = await raceTimeout(window.electronAPI?.aiChat?.(listPrompt, '', true, store.localSettings.enabled) ?? Promise.resolve(undefined), 15000, undefined);
-                        const named = String((lr as any)?.response || '').split(/\n+/)
-                          .map(l => l.replace(/^\s*[-*•\d.)\]]+\s*/, '').replace(/^["'“”]|["'“”]$/g, '').trim())
-                          .filter(l => l.length >= 2 && l.length <= 80 && !/^(here|aqui|claro|sure|okay|sorry|these|of course|estas|essas)\b/i.test(l))
-                          .slice(0, wantN)
-                          .map(t => `${plArtist} ${t}`);
+                        const listPrompt = songListPrompt(plArtist, wantN);
+                        const listMs = store.localSettings.enabled ? SONG_LIST_TIMEOUT_MS.local : SONG_LIST_TIMEOUT_MS.cloud;
+                        const lr = await raceTimeout(window.electronAPI?.aiChat?.(listPrompt, '', true, store.localSettings.enabled) ?? Promise.resolve(undefined), listMs, undefined);
+                        const named = parseSongList((lr as any)?.response || '', plArtist, wantN);
+                        console.log(`[Playlist] model listed ${named.length}/${wantN} songs`);
                         if (named.length >= 2) {
                           onProgress({ kind: 'status', message: `🎵 Finding ${named.length} songs on YouTube (skipping Shorts)…` });
                           const resolved = (await window.electronAPI?.resolveVideos?.(named)) || [];
@@ -3777,7 +3786,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                           // created.ok JÁ prova que a playlist foi criada e salva na conta →
                           // é SUCESSO (o pedido "criar" foi cumprido), mesmo que alguma faixa
                           // não tenha entrado — a mensagem diz honestamente "X of N".
-                          const doneMsg = `✅ Playlist "${saveName}"${priv} created in your account with ${added} of ${ids.length} songs${added < ids.length ? ' (some failed to add)' : ''}. Playing now.`;
+                          const doneMsg = `✅ Playlist "${saveName}"${priv} created in your account with ${added} of ${wanted} songs${added < wanted ? ' (the others were not found or failed to add)' : ''}. Playing now.`;
                           onProgress({ kind: 'status', message: doneMsg });
                           finishRun('success', doneMsg);
                           return { thought: doneMsg, results: allResults, done: { type: 'done', reason: doneMsg, success: true } as BrowserAction };

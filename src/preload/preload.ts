@@ -88,8 +88,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('ollama:pull-progress', listener);
   },
   // opts.incognito: abrir como aba anônima (popup/pesquisa de aba anônima, "Abrir link em aba anônima").
-  onOpenNewTab: (cb: (url: string, opts?: { incognito?: boolean }) => void) => {
-    const listener = (_e: any, url: string, opts?: { incognito?: boolean }) => cb(url, opts && typeof opts === 'object' ? { incognito: opts.incognito === true } : undefined);
+  onOpenNewTab: (cb: (url: string, opts?: { incognito?: boolean; fromWc?: number }) => void) => {
+    const listener = (_e: any, url: string, opts?: { incognito?: boolean; fromWc?: number }) => cb(url, opts && typeof opts === 'object' ? { incognito: opts.incognito === true, fromWc: typeof opts.fromWc === 'number' ? opts.fromWc : undefined } : undefined);
     ipcRenderer.on('open-new-tab', listener);
     return () => ipcRenderer.removeListener('open-new-tab', listener);
   },
