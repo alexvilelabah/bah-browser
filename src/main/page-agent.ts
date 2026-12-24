@@ -45,6 +45,8 @@ export interface AgentResult {
   action: AgentAction;
   /** Full list when the model batches multiple actions in one step (FAST MODE). action === actions[0]. */
   actions?: AgentAction[];
+  /** How many actions of the batch were left out (the model must be told, or it believes they ran). */
+  dropped?: number;
   /** Model's self-judgement of whether its PREVIOUS action succeeded (forced reflection). */
   evaluation?: string;
   error?: string;
@@ -188,6 +190,7 @@ export class PageAgent {
 
       // FAST MODE: parse a batch of actions when the model returns an "actions" array.
       let actions: AgentAction[] | undefined;
+      let dropped = 0;
       if (Array.isArray(parsed.actions) && parsed.actions.length > 1) {
         const normalized: AgentAction[] = [];
         for (const rawItem of parsed.actions) {
@@ -201,9 +204,11 @@ export class PageAgent {
             break;
           }
           normalized.push(a);
-          if (normalized.length >= 4) break; // cap batch size
+          // Cap: 4 steps, or 10 when it is all filling fields (position, rotation and size of a piece = 9 boxes).
+          if (normalized.length >= (normalized.every(x => x.type === 'fill_ref' || x.type === 'fill') ? 10 : 4)) break;
         }
         if (normalized.length > 1) actions = normalized;
+        dropped = parsed.actions.length - normalized.length;
       }
 
       return {
@@ -211,6 +216,7 @@ export class PageAgent {
         evaluation: parsed.evaluation ? String(parsed.evaluation) : undefined,
         action: actions ? actions[0] : action,
         actions,
+        dropped: dropped || undefined,
       };
     } catch {
       try {

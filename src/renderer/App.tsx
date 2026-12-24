@@ -1,3 +1,4 @@
+import { findTextTarget, inPage } from './page-probes';
 import React, { useRef, useCallback, useEffect, useMemo, useState } from 'react';
 import AgentVisualOverlay, { AgentVisualState, ClickRipple } from './components/AgentVisualOverlay';
 import { AppGuideBar, BeginnerTour } from './components/AppGuide';
@@ -140,7 +141,7 @@ declare global {
       onSaveSessionNow?: (cb: () => void) => (() => void);
       flushUiStorage?: () => void;
       aiAction: (command: string, pageContent?: string, screenshot?: VisionImage, tier?: 'local' | 'flash' | 'pro', actionId?: string) => Promise<{
-        action?: any; actions?: any[]; thought?: string; error?: string;
+        action?: any; actions?: any[]; dropped?: number; thought?: string; error?: string;
         /** Machine-readable failure (shared/error-codes.ts) — the renderer decides on this. */
         errorCode?: string; errorRetryable?: boolean; errorDetail?: Record<string, unknown>;
         [k: string]: any;
@@ -2170,6 +2171,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               let replanRequested = false;
               let lastSeenUrl = '';
               let stepsOnSameUrl = 0;
+              let lastFillStep = -99;   // último campo preenchido com sucesso nesta página
               let usedInitialShortcut = false;
               const commandLooksLikeImageTextRead = looksLikeTextReadIntent(command);
               const commandLooksLikeDestructiveEmailTask = /gmail|email|e-mail|mensagem|mensagens/i.test(command)
@@ -2769,6 +2771,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       if (e.aria) attrs.push(`aria="${e.aria.slice(0, 60)}"`);
                       if (e.pressed !== undefined) attrs.push(`pressed="${e.pressed}"`);
                       if (e.checked !== undefined) attrs.push(`checked="${e.checked}"`);
+                      if (e.value) attrs.push(`value="${e.value}"`);
                       if (e.placeholder) attrs.push(`placeholder="${e.placeholder.slice(0, 40)}"`);
                       if (e.href) attrs.push(`href="${e.href.slice(0, 60)}"`);
                       if (e.frame) attrs.push(`frame="${e.frame}"`);
@@ -2825,10 +2828,13 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   ].filter(s => s !== '').join('\n');
                   // Anti-loop: track time on same URL
                   if (observation.url === lastSeenUrl) stepsOnSameUrl++;
-                  else { stepsOnSameUrl = 1; lastSeenUrl = observation.url; }
+                  else { stepsOnSameUrl = 1; lastSeenUrl = observation.url; lastFillStep = -99; }
 
                   if (step >= 20 && !replanRequested) replanRequested = true;
-                  const stuckOnUrl = stepsOnSameUrl >= 5;
+                  // Quem está preenchendo campos (editor, formulário longo) trabalha na mesma página de propósito:
+                  // "abandone esta página" e "entregue o que tiver" são para pesquisa travada.
+                  const editing = step - lastFillStep <= 8;
+                  const stuckOnUrl = stepsOnSameUrl >= 5 && !editing;
                   const prompt = [
                     history, '',
                     noEffectCount > 0 ? 'IMPORTANT: Your last action had no visible effect. Try another approach.' : '',
@@ -2891,7 +2897,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     ].join(' ') : '',
                     isHungObservation(observation) && ocrText ? 'PAGE UNRESPONSIVE: This page\'s scripts are hung — interactive elements, extract_text and scroll will NOT work here, and RELOADING THIS SAME URL WILL NOT FIX IT. The OCR TEXT below is a reliable snapshot of what is visible. If it contains what you need, answer now with report/done. Otherwise navigate to a DIFFERENT website (e.g. another source for the same information).' : '',
                     stuckOnUrl ? `STUCK: You have spent ${stepsOnSameUrl} steps on ${observation.url} without finishing. ABANDON this source NOW. Either: (a) navigate to a different site (Wikipedia, NotebookCheck, Wccftech), (b) use the data you already have in MEMORY and call report. Do NOT scroll or extract again on this page.` : '',
-                    replanRequested && step >= 20 ? 'REPLAN: You have used 20+ steps. If you have ANY useful data in MEMORY, call report() with what you have. Better partial answer than no answer.' : '',
+                    replanRequested && step >= 20 && !editing ? 'REPLAN: You have used 20+ steps. If you have ANY useful data in MEMORY, call report() with what you have. Better partial answer than no answer.' : '',
                     `[STEP ${step + 1}/${MAX_STEPS === Infinity ? '∞' : MAX_STEPS}] Choose exactly one tool action. If the goal is complete, return done or report.`,
                   ].filter(Boolean).join('\n');
                   // ── Tier routing ──────────────────────────────────────────────
@@ -3058,6 +3064,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     });
                     onProgress({ kind: 'status', message: `⚡ batch of ${result.actions.length} actions planned` });
                   }
+                  if (result?.dropped) history += `\nNOTE: the last ${result.dropped} action(s) of your batch were NOT executed (too many at once, or not batchable). If they still matter, send them again.`;
                   } // end if (!fromQueue)
                   if (!action) {
                     finishRun('failed', 'AI did not return an action.');
@@ -3320,6 +3327,8 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                         await new Promise(rr => setTimeout(rr, 80));
                         await realTypeCancellable(wcId, action.value);
                         throwIfCancelled();
+                        // Número solto num painel (posição, tamanho) só vale quando a pessoa sai do campo.
+                        if (target.value) await withTimeout(wv.executeJavaScript(`(function(){const e=document.activeElement;if(e&&e.blur&&!e.form)e.blur()})()`), 2000, null);
                         if (commandLooksLikeYouTubeComment && action.value.trim()) youtubeCommentFilled = true;
                       }
                       toolResult = r ?? { success: true };
@@ -3359,30 +3368,14 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     }
                     if (!cancelledT) {
                     // Find coords via JS, then click via real input
-                    const findScript = `(function(t){
-                      const needle = String(t||'').toLowerCase().trim();
-                      if (!needle) return null;
-                      const NEG = ['não ','nao ','no ','un','dis','don\\'t ','do not ','desfazer ','remover ','cancelar '];
-                      const NEG_SCORE = 900;
-                      const score = (l) => { l=l.toLowerCase().trim(); if(!l.includes(needle)) return 999; for(const n of NEG){ if(l.includes(n+needle)) return NEG_SCORE; } return l===needle?0:5; };
-                      const sel='a,button,[role=button],[role=link],input,textarea,select,[contenteditable="true"],[role=textbox],[tabindex]:not([tabindex="-1"]),span,div,p';
-                      const els = Array.from(document.querySelectorAll(sel)).filter(e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&s.pointerEvents!=='none'&&r.top<innerHeight&&r.bottom>0;});
-                      const lab = (e) => (e.innerText||e.textContent||e.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim();
-                      const cands = els.filter(e=>lab(e).toLowerCase().includes(needle)).sort((a,b)=>{const sa=score(lab(a)),sb=score(lab(b)); if(sa!==sb) return sa-sb; return lab(a).length-lab(b).length;});
-                      const e = cands[0]; if(!e) return null;
-                      if(score(lab(e))>=NEG_SCORE) return { negated: true, text: lab(e).slice(0,80) };
-                      const target = e.closest('a,button,[role=button],[role=link]') || e;
-                      const r = target.getBoundingClientRect();
-                      return { x: Math.round(r.left+r.width/2), y: Math.round(r.top+r.height/2), text: lab(target).slice(0,80), tag: target.tagName };
-                    })(${JSON.stringify(action.text)})`;
-                    const coords = await withTimeout(wv.executeJavaScript(findScript), 8000, null);
+                    const coords = await withTimeout(wv.executeJavaScript(inPage(findTextTarget, action.text, action.nth)), 8000, null) as any;
                     if (coords?.negated) {
                       toolResult = { success: false, error: `Only negated match found for "${action.text}" (found: "${coords.text}"). Use click_ref with the exact element ref instead.` };
                     } else if (coords && typeof coords.x === 'number') {
                       const r = await window.electronAPI?.realClick?.(wcId, coords.x, coords.y);
                       toolResult = { success: true, info: { ...coords, ...r } };
                     } else {
-                      toolResult = { success: false, error: `No element with text: ${action.text}` };
+                      toolResult = { success: false, error: `No element with text: ${action.text}${action.nth ? ` (nth=${action.nth})` : ''}${coords?.menu?.length ? `. The open menu has: ${coords.menu.join(', ')}` : ''}` };
                     }
                     } // fim do if(!cancelledT) — freio de segurança
                   } else if (action.type === 'type' && wcId != null) {
@@ -4405,6 +4398,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       if (durable) macroTraceRef.current.push(durable);
                     }
                   }
+                  if (toolResult?.success !== false && (action.type === 'fill_ref' || action.type === 'fill' || action.type === 'type')) lastFillStep = step;
                   history += `\nSTEP ${step + 1}: ${formatAction(action)}\nRESULT: ${JSON.stringify(toolResult).slice(0, 800)}\nURL: ${afterObservation.url}`;
                   onProgress({ kind: 'result', action, result: toolResult });
                   const targetForMemory = 'ref' in action

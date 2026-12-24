@@ -1,3 +1,4 @@
+import { asksToMakeHere } from '../../shared/page-edit';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { t, getLang, setLang, LANGS, Lang } from '../i18n';
 import { BrowserAction, formatAction } from '../page-executor';
@@ -831,6 +832,8 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     // navegação: roda o agente direto (alta confiança, 0 token). Garante que dar um site
     // não caia no classificador nem vire query-lixo de atalho (bug do feedback do tarkam).
     if (commandHasExplicitUrl(msg) && isImperativeAction(msg)) { pendingSuggestionRef.current = null; runAgent(msg); return; }
+    // "cria uma casa aqui": é pra FAZER na página aberta. O classificador respondia com um passo a passo.
+    if (pageOpen && asksToMakeHere(msg)) { pendingSuggestionRef.current = null; runAgent(msg); return; }
     // 2) Passou pelas ações instantâneas → agora vem a classificação (IA, COM espera) ou o
     //    fallback. Sobe a mensagem do usuário AGORA, antes do await, pra ela aparecer NA HORA
     //    (sem "engasgar" esperando a classificação). As rotas abaixo NÃO re-empurram (skipPush).

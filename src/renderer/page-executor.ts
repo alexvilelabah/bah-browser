@@ -1,3 +1,4 @@
+import { inPage, readFieldNames, type BareField } from './page-probes';
 export type BrowserAction =
   | { type: 'plan'; steps: string[] }
   | { type: 'store'; key: string; value: any; source?: string }
@@ -53,6 +54,7 @@ export interface InteractiveElement {
   backendNodeId?: number; // CDP node id for precise clicking
   frame?: string;         // dentro de um iframe (host dele): sem backendNodeId — clique por coordenada
   frameNode?: { key: string; id: number };   // nó no documento do iframe (preencher sem depender de foco)
+  value?: string;         // campo sem nome no site: o número que está nele agora
   repeatNote?: number;    // "+N elementos similares" colapsados após este (poda de payload)
 }
 
@@ -226,6 +228,7 @@ export async function observePageViaAXTree(
             }
           }
 
+          await nameBareFields(wv, elements);
           // Iframes (formulário de vaga, pagamento, reserva embutidos): a árvore da página não os inclui.
           const frameEls = await collectFrameElements(wcId).catch(() => [] as InteractiveElement[]);
           // Filter out elements with no resolved coordinates (off-screen / hidden)
@@ -379,6 +382,24 @@ function getTagFromRole(role?: string): string {
     case 'checkbox': return 'input';
     case 'radio': return 'input';
     default: return 'div';
+  }
+}
+
+/**
+ * Campo sem nome (as caixinhas de Position/Rotation/Scale de um editor) ganha o nome escrito ao lado dele.
+ * Sem isto a IA via nove "textbox" vazios, e a poda ainda os juntava em três: ela não sabia que existiam.
+ */
+async function nameBareFields(wv: Electron.WebviewTag, elements: InteractiveElement[]): Promise<void> {
+  const FIELD = new Set(['textbox', 'spinbutton', 'combobox', 'checkbox', 'slider', 'searchbox']);
+  const bare = elements.filter(e => !e.text && !e.placeholder && e.w > 0 && FIELD.has(e.role || ''));
+  if (!bare.length) return;
+  let fields: BareField[] = [];
+  try {
+    fields = await Promise.race([wv.executeJavaScript(inPage(readFieldNames), false) as Promise<BareField[]>, new Promise<BareField[]>(r => setTimeout(() => r([]), 1500))]);
+  } catch { return; }
+  for (const e of bare) {
+    const f = fields.find(f => Math.abs(f.x - e.x) <= 3 && Math.abs(f.y - e.y) <= 3);
+    if (f) { e.text = f.name; e.value = f.value || undefined; }
   }
 }
 

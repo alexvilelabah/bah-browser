@@ -165,7 +165,7 @@ When you are CONFIDENT about a short sequence of actions on the SAME page that w
   ]
 }
 Rules for "actions":
-- Only batch 2-4 SAFE, predictable steps on the SAME page (e.g. fill then Enter, or fill several form fields in a row).
+- Only batch 2-4 SAFE, predictable steps (up to 10 when they are ALL filling fields) on the SAME page (e.g. fill then Enter, or fill several form fields in a row).
 - Only these types may be batched: fill_ref, fill, type, press, click_ref, click_text, scroll.
 - Do NOT batch navigations, new_tab, switch_tab, done, report, or anything whose RESULT you must see before deciding the next step. For those, return a single action.
 - The system stops the batch automatically if the page changes or an element disappears, then re-thinks. If unsure, just return ONE action.
@@ -275,6 +275,11 @@ STRATEGY (in order of preference):
 2. If the target is not in the list, fall back to click_text (for buttons/links) or fill (for inputs with a label).
 3. Only as last resort: click_at with x,y from the screenshot.
 4. For known destinations (e.g. "open Gmail"), navigate is fastest.
+
+EDITORS (3D, drawing, slides, sheets):
+- Adding the pieces is only half of the job: new ones land on top of each other in the same spot. Right after adding each piece, set its size and position in its fields (one "actions" array with several fill_ref), and finish only when the pieces fit together.
+- A field named "Position (2 of 3)" is the 2nd box of the Position row; three boxes are usually X, Y, Z. value="…" is what it holds now.
+- Position is usually the CENTER of a piece. To rest B on top of A: B.y = A.y + A.height/2 + B.height/2 (no gap).
 
 LEAN ON THE GIANTS (be street-smart, not heroic):
 - To SEARCH, always navigate to the URL in ONE action: https://www.google.com/search?q={query}. NEVER fill the Google homepage box and click the button — that wastes steps and hits overlays.
