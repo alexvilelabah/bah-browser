@@ -611,6 +611,10 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   };
 
+  // Onde a IA mexeu por último: o pedido seguinte ("tira o cubo") costuma ser sobre a mesma página.
+  const workedRef = useRef<{ tab?: string; title?: string; at: number } | null>(null);
+  const titleRef = useRef(activeTabTitle);
+  titleRef.current = activeTabTitle;
   const runAgent = async (cmd: string, opts?: { forceImage?: boolean; skipPush?: boolean }) => {
     // Re-entrada: um agente JÁ rodando nunca pode ser atropelado por outro (o 2º
     // sobrescreveria o abortRef e o 1º ficaria órfão, sem Stop). Duplo-Enter → ignora.
@@ -628,6 +632,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
       const result = await onExecute(cmd, event => {
         if (event.kind === 'step') {
           push({ kind: 'step', step: event.step });
+          if (event.step.success && /^(click|fill|drag|double_click|right_click)/.test(event.step.actionLabel)) workedRef.current = { tab: activeTabId, title: titleRef.current, at: Date.now() };
         } else if (event.kind === 'manual_help') {
           manualContinueRef.current = event.onContinue;
           setManualHelp({ message: event.message, instruction: event.instruction });
@@ -833,7 +838,9 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     // não caia no classificador nem vire query-lixo de atalho (bug do feedback do tarkam).
     if (commandHasExplicitUrl(msg) && isImperativeAction(msg)) { pendingSuggestionRef.current = null; runAgent(msg); return; }
     // "cria uma casa aqui": é pra FAZER na página aberta. O classificador respondia com um passo a passo.
-    if (pageOpen && asksToMakeHere(msg)) { pendingSuggestionRef.current = null; runAgent(msg); return; }
+    const worked = workedRef.current;
+    const workedHere = !!worked && worked.tab === activeTabId && worked.title === activeTabTitle && Date.now() - worked.at < 10 * 60_000;
+    if (pageOpen && asksToMakeHere(msg, workedHere)) { pendingSuggestionRef.current = null; runAgent(msg); return; }
     // 2) Passou pelas ações instantâneas → agora vem a classificação (IA, COM espera) ou o
     //    fallback. Sobe a mensagem do usuário AGORA, antes do await, pra ela aparecer NA HORA
     //    (sem "engasgar" esperando a classificação). As rotas abaixo NÃO re-empurram (skipPush).

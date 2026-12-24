@@ -2174,6 +2174,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               let replanRequested = false;
               let lastSeenUrl = '';
               let stepsOnSameUrl = 0;
+              let personApproved = false;   // a pessoa disse "sim, pode" para a ação deste passo
               let canReplay = true;  // duplo clique, passar o mouse e arrastar não têm repetição sem IA
               let simplePage = '';   // endereço que tem poucos botões mesmo depois de esperar
               let finalLooks = 0, lastLookStep = -1, lastShapeStep = -1;   // último número mudado no painel de um editor
@@ -2387,7 +2388,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                 const verb = risk.kind === 'card data' ? 'fill in' : 'click';
                 return new Promise<boolean>((resolve) => {
                   let done = false;
-                  const finish = (v: boolean) => { if (!done) { done = true; resolve(v); } };
+                  const finish = (v: boolean) => { if (!done) { done = true; personApproved = v; resolve(v); } };
                   if (signal) signal.addEventListener('abort', () => finish(false), { once: true });
                   onProgress({
                     kind: 'confirm',
@@ -2552,6 +2553,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                 }
 
                 for (let step = 0; step < MAX_STEPS; step++) {
+                  personApproved = false;
                   const stepStartedAt = Date.now();
                   throwIfCancelled();
                   // Etapa 6: global time budget — bail out gracefully instead of grinding 25 steps
@@ -4563,6 +4565,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     elements: afterObservation.interactive_elements || [],
                     lastResult: toolResult,
                     lastActionType: action.type,
+                    personApproved,
                     // Texto do botão clicado (do estado ANTES do clique) → ação sensível precisa.
                     lastActionTargetText:
                       action.type === 'click_ref'

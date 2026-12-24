@@ -75,6 +75,8 @@ export interface RecoveryInput {
   lastActionType: string | null;
   /** Texto do elemento que a última ação clicou (o BOTÃO), pra detectar ação sensível com precisão */
   lastActionTargetText?: string;
+  /** The person was asked about this very action and said yes. */
+  personApproved?: boolean;
   /** Contagem de ações sem efeito consecutivas */
   noEffectCount: number;
   /** Passos gastos na mesma URL */
@@ -359,7 +361,11 @@ export function diagnose(input: RecoveryInput): RecoveryVerdict {
   // Agora só dispara se o elemento clicado for de fato um botão de compra/pagar/excluir.
   if (input.lastActionType && /click/i.test(input.lastActionType)) {
     const targetText = (input.lastActionTargetText || '').trim();
-    if (targetText && SENSITIVE_ACTION_PATTERNS.test(targetText)) {
+    // Isto roda DEPOIS do clique. Se a pessoa já autorizou, acabar a tarefa aqui a deixa pela metade: apagava o cubo e
+    // nunca fazia a bola. Apagar/remover já foi julgado antes do clique (risk.ts); só para se a pessoa cancelou.
+    const cancelled = (input.lastResult as any)?.reason === 'user_cancelled';
+    const beyondDeleting = SENSITIVE_ACTION_PATTERNS.test(targetText.replace(/\b(apagar|delete|excluir|remove)\b/gi, ' '));
+    if (targetText && !input.personApproved && (cancelled || beyondDeleting) && SENSITIVE_ACTION_PATTERNS.test(targetText)) {
       return {
         decision: 'ask_user',
         reason: 'Sensitive action detected (purchase/payment/deletion). Asking the user for confirmation before proceeding.',
