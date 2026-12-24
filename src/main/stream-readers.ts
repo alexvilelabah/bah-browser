@@ -94,8 +94,10 @@ export async function readSseStream(res: Response, onDelta: (d: string) => void,
         const dl = j.choices?.[0]?.delta;
         if (j.usage && metrics) metrics.usage = j.usage;
         // llama.cpp/oMLX name the channel reasoning_content; vLLM and LM Studio use reasoning.
-        const rc = dl?.reasoning_content ?? dl?.reasoning ?? '';
-        const d = dl?.content ?? '';
+        // Anthropic: content_block_delta, com text ou thinking.
+        const block = j.type === 'content_block_delta' ? j.delta : null;
+        const rc = dl?.reasoning_content ?? dl?.reasoning ?? block?.thinking ?? '';
+        const d = dl?.content ?? block?.text ?? '';
         if (rc || d) sawToken = true;
         if (rc) {
           emitThink(rc);

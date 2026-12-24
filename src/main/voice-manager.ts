@@ -1,0 +1,129 @@
+// Ponte entre a tela e o motor de voz (voice/voice-engine.ts, num utilityProcess).
+// Regra de segurança que mora AQUI: enquanto uma aba toca som, o microfone é ignorado. Senão a letra
+// de uma música — ou um vídeo dizendo "abra tal site" — viraria pedido pra IA.
+import { creationIdOf } from '../shared/maker';
+import { ipcMain, utilityProcess, webContents, type UtilityProcess, type WebContents } from 'electron';
+import { execFile } from 'child_process';
+import * as os from 'os';
+import * as path from 'path';
+import type { EngineFiles } from './voice/voice-engine';
+
+// Só pra dizer "Ok Alex!": o nome da conta DESTE computador. Fica aqui — não vai pra IA nem pra internet.
+async function accountName(): Promise<string> {
+  // No Mac a conta costuma ser "alexsilva"; o nome de verdade vem separado.
+  if (process.platform === 'darwin') {
+    const full = await new Promise<string>(r => execFile('/usr/bin/id', ['-F'], { timeout: 2000 }, (e, out) => r(e ? '' : String(out).trim())));
+    if (full) return full;
+  }
+  try { return os.userInfo().username; } catch { return ''; }
+}
+
+export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserWindow | null; files: () => EngineFiles | null }) {
+  let child: UtilityProcess | null = null;
+  let starting: Promise<void> | null = null;
+  let seq = 0;
+  let audible = false;
+  let poll: ReturnType<typeof setInterval> | null = null;
+  const waiting = new Map<number, (v: any) => void>();
+  const hushed = new Set<WebContents>();   // abas que NÓS calamos pra pessoa falar
+
+  const event = (payload: any) => { try { deps.getMainWindow()?.webContents.send('voice:event', payload); } catch {} };
+  const fromUi = (e: { sender: WebContents }) => e.sender === deps.getMainWindow()?.webContents;
+  const noisyTabs = () => webContents.getAllWebContents().filter(w => !w.isDestroyed() && w.getType() === 'webview' && !w.isAudioMuted() && w.isCurrentlyAudible());
+
+  // Jogo criado no Bah aberto na tela: espera parado enquanto a pessoa fala.
+  function holdCreations(on: boolean) {
+    for (const w of webContents.getAllWebContents()) {
+      if (w.isDestroyed() || w.getType() !== 'webview' || !creationIdOf(w.getURL())) continue;
+      w.executeJavaScript(`window.__bahPause&&window.__bahPause(${on},'v')`).catch(() => {});
+    }
+  }
+  function unhush() {
+    holdCreations(false);
+    for (const w of hushed) { try { if (!w.isDestroyed()) w.setAudioMuted(false); } catch {} }
+    hushed.clear();
+  }
+  function watchTabs() {
+    const now = noisyTabs().length > 0;
+    if (now === audible) return;
+    audible = now;
+    if (now) child?.postMessage({ t: 'reset' });   // joga fora o que já tinha entrado
+    event({ kind: 'tab-sound', on: now });
+  }
+  function stop() {
+    if (poll) { clearInterval(poll); poll = null; }
+    unhush();
+    audible = false;
+    const c = child; child = null; starting = null;
+    for (const r of waiting.values()) r({ ok: false, error: 'stopped' });
+    waiting.clear();
+    try { c?.kill(); } catch {}
+  }
+
+  function start(files: EngineFiles): Promise<void> {
+    if (starting) return starting;
+    starting = new Promise<void>((resolve, reject) => {
+      const c = utilityProcess.fork(path.join(__dirname, 'voice', 'voice-engine.js'), [], { serviceName: 'bah-voice' });
+      child = c;
+      c.on('message', (m: any) => {
+        if (c !== child) return;
+        if (m.t === 'ready') resolve();
+        else if (m.t === 'talking') { if (!audible) event({ kind: 'talking', on: m.on }); }
+        else if (m.t === 'heard') {
+          console.log(`[Voice] heard ${m.seconds.toFixed(1)}s of speech in ${m.ms}ms`);   // o texto não vai pro log
+          if (!audible) event({ kind: 'heard', text: m.text, lasted: m.seconds * 1000 + m.ms });
+        }
+        else if (m.t === 'speech') {
+          if (m.ms) console.log(`[Voice] sentence ready in ${m.ms}ms`);
+          waiting.get(m.id)?.(m.error ? { ok: false, error: m.error } : { ok: true, samples: m.samples, sampleRate: m.sampleRate });
+          waiting.delete(m.id);
+        }
+        else if (m.t === 'error') { console.log('[Voice] error:', m.error); reject(new Error(m.error)); event({ kind: 'error', error: m.error }); }
+      });
+      c.on('exit', () => {
+        reject(new Error('voice engine stopped'));
+        if (c === child) { stop(); event({ kind: 'error', error: 'voice engine stopped' }); }
+      });
+      // Deixa folga pro resto do navegador (e pra IA local, que também usa o processador).
+      c.postMessage({ t: 'init', files, threads: Math.max(2, Math.min(4, Math.floor(os.cpus().length / 2))) });
+    });
+    starting.catch(() => {});
+    return starting;
+  }
+
+  ipcMain.handle('voice:status', (e) => ({ installed: fromUi(e) && !!deps.files(), running: !!child }));
+  ipcMain.handle('voice:start', async (e) => {
+    if (!fromUi(e)) return { ok: false };
+    const files = deps.files();
+    if (!files) return { ok: false, error: 'not-installed' };
+    try {
+      await start(files);
+      audible = false; watchTabs();
+      if (!poll) poll = setInterval(watchTabs, 250);
+      return { ok: true, account: await accountName() };
+    } catch (err: any) { stop(); return { ok: false, error: String(err?.message || err) }; }
+  });
+  // "Qual é o meu nome?", com a voz ligada ou não: fica entre o Bah e a pessoa.
+  ipcMain.handle('voice:account', async (e) => (fromUi(e) ? accountName() : ''));
+  ipcMain.handle('voice:stop', (e) => { if (fromUi(e)) stop(); });
+  ipcMain.on('voice:audio', (e, samples: Float32Array) => {
+    if (!fromUi(e) || !child || audible || !(samples instanceof Float32Array) || samples.length > 16000) return;
+    child.postMessage({ t: 'audio', samples });
+  });
+  ipcMain.on('voice:reset', (e) => { if (fromUi(e)) child?.postMessage({ t: 'reset' }); });
+  // "Deixa eu falar": cala as abas que estão tocando; devolve o som quando a vez da pessoa acaba.
+  ipcMain.on('voice:hush', (e, on: boolean) => {
+    if (!fromUi(e)) return;
+    if (!on) { unhush(); return; }
+    holdCreations(true);
+    for (const w of noisyTabs()) { w.setAudioMuted(true); hushed.add(w); }
+    watchTabs();
+  });
+  ipcMain.handle('voice:say', (e, text: string, lang: string, speed?: number) => {
+    if (!fromUi(e) || !child) return { ok: false, error: 'off' };
+    const id = ++seq;
+    return new Promise(resolve => { waiting.set(id, resolve); child!.postMessage({ t: 'say', id, text: String(text).slice(0, 600), lang: String(lang), speed: Math.max(0.8, Math.min(1.25, Number(speed) || 1.05)) }); });
+  });
+
+  return { stop };
+}

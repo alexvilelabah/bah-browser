@@ -17,6 +17,7 @@ import {
 } from './cancellable-fetch';
 import { wellFormed } from '../shared/well-formed';
 import { ThinkingBudget, LOCAL_SERVER_THINK_TOKENS } from './thinking-budget';
+import { MAKER_PROMPT } from '../shared/maker';
 import { chooseDeepSeekModel, isModelMissingError, DEEPSEEK_FLASH_IDS } from './deepseek-models';
 import { clampWindow, outputBudget as _outputBudget, ollamaAutoNumCtx, ollamaThink, recoverOutputBudget, fitOutputToWindow } from './local-providers';
 import { readSseStream, readOllamaNdjson, createLiveMeter, type LiveMetrics } from './stream-readers';
@@ -24,6 +25,10 @@ import { readSseStream, readOllamaNdjson, createLiveMeter, type LiveMetrics } fr
 /** Ollama auto num_ctx: the floor it asks for, and the answer room it sizes the window for. */
 const OLLAMA_NUM_CTX_FLOOR = 16384;
 const OLLAMA_CTX_OUTPUT_RESERVE = 4096;
+/** Criando uma página: quanto o modelo local planeja antes de escrever (teto no servidor). */
+const MAKER_THINK_TOKENS = 1500;
+/** O mesmo teto do lado de cá, com folga, para o servidor que não conhece o campo: passou disso, recomeça sem pensar. */
+const MAKER_THINKING = () => new ThinkingBudget({ tokensSoft: 4000, secondsSoft: 150 });
 
 /** The server used its whole time budget: slow (model loading, prompt too big, partly on CPU),
  *  not flaky. Resending the same request repeats the wait, so these are never resent in place. */
@@ -181,7 +186,8 @@ Never generate JavaScript, CSS selectors unless using the fill tool selector fie
 - extract_images: { "action": "extract_images", "min_width"?: number } — lists the <img> elements of the CURRENT page. Only use when the user wants an image from a SPECIFIC website they named; otherwise use search_images.
 - harvest_images: { "action": "harvest_images", "query": string, "count"?: number, "min_width"?: number } — image harvest: scrapes a search engine (DuckDuckGo/Bing) and downloads N images (1 to 100) into Downloads/<theme>/ in parallel. Use for "baixe N imagens de X", "quero 20 fotos de Y". Set min_width 1000 for "alta qualidade/HD". One action does everything (harvest + parallel download), shows thumbnails and auto-finishes. Prefer this whenever the user wants to DOWNLOAD images.
 - generate_image: { "action": "generate_image", "prompt": string, "count"?: 1-4 } — GENERATES new images from a text description (Pollinations, free, no key). For "gere/crie/desenhe uma imagem de X", "generate an image of Y". Saves to Downloads and shows thumbnails; one action, auto-finishes. This CREATES images — different from harvest_images, which downloads EXISTING ones from search.
-- download: { "action": "download", "url": string, "filename"?: string } — downloads a file (image, pdf, etc.) from a direct URL into the user's Downloads folder. Executable files are blocked. Use the URLs returned by extract_images. May be batched in "actions" to download several files in one step.
+- download: { "action": "download", "url": string, "filename"?: string } — downloads a file (image, pdf, etc.) from a direct URL into the user's Downloads folder. Programs/installers (.exe, .msi...) are allowed: the browser itself asks the user to confirm first. Use the URLs returned by extract_images. May be batched in "actions" to download several files in one step.
+- open_download: { "action": "open_download", "which"?: string, "folder"?: boolean } — opens a file that was ALREADY DOWNLOADED (photo, song, video, PDF, anything) in the user's own computer app. Use it for "abre a foto", "open the file", "toca a música que você baixou". "which" = file name, part of it, or a kind ("photo", "song", "video", "document"); omit it for the most recent download. folder:true shows it in its folder instead (use it for "open the folder" or when they want many files). NEVER go back to the website or search again to open something already downloaded.
 - download_video: { "action": "download_video", "query"?: string, "url"?: string, "audio_only"?: boolean, "count"?: number } — downloads a video/song. BEST: pass "query" (e.g. the song/video name) and it finds AND downloads the top YouTube result directly — no need to open YouTube or click results. Or pass "url", or omit both to grab the currently open tab. Set audio_only:true to save as mp3 (for "baixar música/áudio"). Set count:N to grab the top N results (for "baixe 3 músicas do X"). Video downloads at the BEST available quality of that video BY DEFAULT — only set "quality":"low" if the user explicitly asks for low resolution ("baixa resolução"). Live progress bar; the task auto-finishes on success.
 - open_video: { "action": "open_video", "query": string } — opens and PLAYS the single best REAL YouTube video for the query, skipping Shorts/very-short clips (resolves it server-side, then navigates the tab to the watch page). Use for "mostre/abra/toque um vídeo de X", "toque uma música do Y", "mostre alguém fazendo Z". One action, auto-finishes. NEVER just dump the user on a YouTube search results page for these — the top results are Shorts; use open_video instead.
 - create_playlist: { "action": "create_playlist", "songs": string[], "name"?: string, "private"?: boolean } — builds a YouTube playlist that PLAYS IMMEDIATELY from a list of songs YOU name. For "crie/monte uma playlist com as N músicas [mais antigas/melhores/mais tocadas] de ARTISTA": use YOUR music knowledge to fill "songs" with the actual N real song titles in the requested order (e.g. oldest-first), each prefixed with the artist for accurate matching, e.g. ["2Pac Brenda's Got a Baby","2Pac Trapped","2Pac If My Homie Calls", ...]. If the user asks for ALL the songs ("todas as músicas", "all songs", "a discografia"), list as MANY real titles as you know — dozens, not a handful (the system builds them one-by-one and the user can stop anytime). If the user gave a NAME for the playlist (e.g. "com o nome i.a", "chamada X") put it in "name". If the user wants it PRIVATE/particular/privada, set "private": true. The system resolves each title to a real video (skipping Shorts), builds the playlist playing, and — when a name is given or the user asked to save — SAVES it to the logged-in account (renaming + setting privacy via the YouTube UI). Emit this as a SINGLE action. After it, the page is on the playlist: if RECENT HISTORY says the save still needs a step, follow that instruction; otherwise you're done.
@@ -508,7 +514,7 @@ export class AIEngine {
 
   /** One context knob, two transports. The custom window the user sets is BOTH the number
    *  we budget with and the num_ctx we ask Ollama to allocate - they cannot disagree. */
-  private resolveNumCtx(sKey: string, isAgentMode: boolean): number {
+  private resolveNumCtx(sKey: string, isAgentMode: boolean, promptTokens = 0): number {
     const explicit = this.localOpts.ollamaNumCtx;
     const custom = (this.localOpts.contextMode ?? 'auto') === 'custom' ? (this.localOpts.contextTokens ?? 0) : 0;
     const n = (typeof explicit === 'number' && explicit > 0)
@@ -516,11 +522,11 @@ export class AIEngine {
       : custom > 0
         ? custom
         : ollamaAutoNumCtx({
-          measuredPromptTokens: this.promptTokens.get(sKey),
+          measuredPromptTokens: this.maker ? promptTokens : this.promptTokens.get(sKey),   // mudar uma página: ela inteira vai no pedido
           // Size the window for a typical answer, not the 16k ceiling: measured steps use
           // <3k output tokens, and every num_ctx increase reloads the model and grows the KV
           // cache. num_predict is then fitted to whatever room the window leaves.
-          outputTokens: Math.min(OLLAMA_CTX_OUTPUT_RESERVE, this.outputBudget(isAgentMode ? 16384 : 4096)),
+          outputTokens: this.maker ? 12000 : Math.min(OLLAMA_CTX_OUTPUT_RESERVE, this.outputBudget(isAgentMode ? 16384 : 4096)),
           sent: this.numCtxSent.get(sKey),
         });
     this.numCtxSent.set(sKey, n);
@@ -539,12 +545,34 @@ export class AIEngine {
    *  to the 16384 hard cap. Measured: median 230, p90 ~600, max 2,869 output tokens, so a
    *  4096 ceiling was silently cutting long JSON answers (e.g. a 75-track list). */
   private outputBudget(cfgMax?: number): number {
+    // Uma página inteira não cabe no teto de uma resposta de conversa.
+    if (this.maker) return this.isLocal ? 32768 : 16384;
     return _outputBudget({ isLocal: this.isLocal, userMax: this.localOpts.maxOutputTokens, cfgMax });
   }
 
-  /** Mirrors the system text actually sent (same constants, same order) - used to charge the
-   *  window honestly. Keep in sync with the messages composition in the call paths. */
+  /** Ligado só na cópia que make() usa: a mesma IA, com a regra de criar no lugar das do navegador. */
+  private maker = false;
+
+  /** O pedido de criar uma página usa o mesmo corpo de cada provedor, com a regra e o tamanho de resposta dela. */
+  private forMaker<T extends { max_tokens?: number; system?: string; messages: any[]; stream?: boolean }>(body: T): T {
+    if (!this.maker) return body;
+    if (typeof body.system === 'string') { body.system = MAKER_PROMPT; body.stream = true; }   // Anthropic
+    else body.messages = body.messages.map(m => (m.role === 'system' ? { ...m, content: MAKER_PROMPT } : m));
+    body.max_tokens = this.outputBudget(4096);
+    return body;
+  }
+
+  /** Cria (ou muda) uma página inteira com a IA conectada, seja qual for, sem as regras do navegador. */
+  make(message: string, onDelta: (d: string) => void, signal?: AbortSignal): Promise<string> {
+    // Mesma configuração e mesmos caches, sem mexer no motor que segue atendendo as outras abas.
+    const copy: AIEngine = Object.create(this);
+    copy.maker = true;
+    return copy.callChatLLM([{ role: 'user', content: message }], onDelta, signal);
+  }
+
+  /** The system text, in one place: what the call paths send and what charges the window. */
   private systemPromptText(isAgentMode: boolean): string {
+    if (this.maker) return MAKER_PROMPT;
     return (isAgentMode ? BROWSER_AGENT_SYSTEM_PROMPT : CHAT_ASSISTANT_SYSTEM_PROMPT) + langSuffix() + this.engineIdentity(isAgentMode);
   }
 
@@ -669,24 +697,25 @@ export class AIEngine {
 
   // Chama o LLM em modo chat com streaming quando há onDelta; se o stream falhar ANTES
   // do primeiro pedaço, refaz sem stream (fallback transparente — nunca pior que antes).
-  private async callChatLLM(messages: Message[], onDelta?: (d: string) => void, signal?: AbortSignal): Promise<string> {
+  // quick = conversa por voz: sem pensamento antes da resposta (a pessoa está esperando em silêncio).
+  private async callChatLLM(messages: Message[], onDelta?: (d: string) => void, signal?: AbortSignal, quick = false): Promise<string> {
     if (!onDelta) {
-      const reply = await this.callLLM(messages, false, 'pro', undefined, signal);
+      const reply = await this.callLLM(messages, false, quick ? 'flash' : 'pro', undefined, signal, quick);
       return typeof reply === 'string' ? reply : (reply?.text ?? '');
     }
     let sawDelta = false;
     const wrapped = (d: string) => { sawDelta = true; try { onDelta(d); } catch {} };
     try {
-      const reply = await this.callLLM(messages, false, 'pro', wrapped, signal);
+      const reply = await this.callLLM(messages, false, quick ? 'flash' : 'pro', wrapped, signal, quick);
       return typeof reply === 'string' ? reply : (reply?.text ?? '');
     } catch (e: any) {
       if (sawDelta || signal?.aborted) throw e;   // stream morreu no meio OU usuário cancelou → não refaz
-      const reply = await this.callLLM(messages, false, 'pro', undefined, signal);   // fallback sem stream
+      const reply = await this.callLLM(messages, false, quick ? 'flash' : 'pro', undefined, signal, quick);   // fallback sem stream
       return typeof reply === 'string' ? reply : (reply?.text ?? '');
     }
   }
 
-  async chat(userMessage: string, pageContext?: string, stateless = false, tabId = 'default', rawContext?: string, onDelta?: (d: string) => void, signal?: AbortSignal, image?: VisionImage): Promise<string> {
+  async chat(userMessage: string, pageContext?: string, stateless = false, tabId = 'default', rawContext?: string, onDelta?: (d: string) => void, signal?: AbortSignal, image?: VisionImage, quick = false): Promise<string> {
     // rawContext = a self-contained block the caller already wrote (e.g. an attached
     // document with its own instruction). Used AS-IS, WITHOUT the "[Current page context]"
     // label — that label made weak models think there was an attachment they couldn't open.
@@ -701,7 +730,7 @@ export class AIEngine {
     // esses chamadores consomem a resposta como DADO (roteiam/parseiam por palavra),
     // então raciocínio vazado quebraria a lógica deles.
     if (stateless) {
-      const text = await this.callChatLLM([{ role: 'user', content: userMessage + contextNote }], onDelta, signal);
+      const text = await this.callChatLLM([{ role: 'user', content: userMessage + contextNote }], onDelta, signal, quick);
       return stripThink(text);
     }
 
@@ -816,7 +845,7 @@ export class AIEngine {
     return { ...reply, ...meta };
   }
 
-  private async callLLM(messages: Message[], isAgentMode: boolean, tier: 'flash' | 'pro' = 'pro', onDelta?: (d: string) => void, signal?: AbortSignal): Promise<any> {
+  private async callLLM(messages: Message[], isAgentMode: boolean, tier: 'flash' | 'pro' = 'pro', onDelta?: (d: string) => void, signal?: AbortSignal, quick = false): Promise<any> {
     // Rastro do provedor: deixa claro QUAL engine respondeu cada request e se usou chave
     // (ex.: "[AI] provider=deepseek chat (no-key)"). Vai pro agent.log e pro console.
     const trace = `[AI] provider=${this.provider} ${isAgentMode ? 'agent' : 'chat'} (${this.apiKey ? 'key' : 'no-key'})`;
@@ -826,18 +855,18 @@ export class AIEngine {
     } catch {}
     console.log(trace);
     switch (this.provider) {
-      case 'anthropic': return this.callAnthropic(messages, isAgentMode, signal);
-      case 'openai': return this.callOpenAI(messages, isAgentMode, onDelta, signal);
+      case 'anthropic': return this.callAnthropic(messages, isAgentMode, signal, this.maker ? (onDelta ?? (() => {})) : undefined);
+      case 'openai': return this.callOpenAI(messages, isAgentMode, onDelta, signal, quick);
       // No image input on these routes: strip so an internal field can never leak out.
       case 'deepseek': return this.callDeepSeek(stripImages(messages), isAgentMode, tier, onDelta, signal);
       case 'mistral': return this.callMistral(stripImages(messages), isAgentMode, onDelta, signal);
       case 'nvidia': return this.callNim(stripImages(messages), isAgentMode, onDelta, signal);
       // resolveVision() decides (mode + capability), so no image reaches here without it.
-      case 'ollama': return this.callOllama(messages, isAgentMode, onDelta, signal);
+      case 'ollama': return this.callOllama(messages, isAgentMode, onDelta, signal, false, quick);
     }
   }
 
-  private async callAnthropic(messages: Message[], isAgentMode: boolean, signal?: AbortSignal): Promise<string> {
+  private async callAnthropic(messages: Message[], isAgentMode: boolean, signal?: AbortSignal, onDelta?: (d: string) => void): Promise<string> {
     const body = {
       // Sonnet atual (o anterior, sonnet-4, era de mai/2025 e ficou pra trás).
       model: 'claude-sonnet-5',
@@ -864,12 +893,13 @@ export class AIEngine {
         'x-api-key': this.apiKey,
         'anthropic-version': '2023-06-01',
       },
-      body: JSON.stringify(body, wellFormed),
+      body: JSON.stringify(this.forMaker(body), wellFormed),
     }, 45000, signal);
 
     if (!res.ok) {
       throw new Error(`Anthropic API error ${res.status}: ${await res.text()}`);
     }
+    if (onDelta) return readSseStream(res, onDelta, signal);
 
     const data = await res.json();
     return data.content?.[0]?.text ?? '';
@@ -878,7 +908,7 @@ export class AIEngine {
   // O provedor 'openai' serve NUVEM (api.openai.com) e LOCAL OpenAI-compatible
   // (llama.cpp/LM Studio/vLLM). O model vira: local → o modelo SELECIONADO na config local
   // (servidor compatível exige o nome exato do carregado); nuvem → override do usuário ou gpt-4o.
-  private async callOpenAI(messages: Message[], isAgentMode: boolean, onDelta?: (d: string) => void, signal?: AbortSignal): Promise<string> {
+  private async callOpenAI(messages: Message[], isAgentMode: boolean, onDelta?: (d: string) => void, signal?: AbortSignal, quick = false): Promise<string> {
     if (this.isLocal && !this.ollamaModel.trim()) {
       throw new Error('No local model selected. Pick a model in settings.');
     }
@@ -888,6 +918,7 @@ export class AIEngine {
       jsonMode: isAgentMode,   // agent = JSON por padrão (evidence-backed); desliga só em recuperação
       maxTokens: 4096,
       depth: 0,
+      ...(quick ? { thinkingOff: true } : {}),
     });
   }
 
@@ -980,6 +1011,7 @@ export class AIEngine {
           : { role: m.role, content: m.content }),
       ],
     };
+    this.forMaker(body);
     if (isAgentMode) {
       // JSON estruturado é o DEFAULT do agente (incl. modelos de raciocínio — testado: NOTHINK,
       // Fara e DeepSeek-V4-Flash todos produzem JSON válido com json_object). Desligar é a
@@ -992,6 +1024,8 @@ export class AIEngine {
       if (jsonMode) body.response_format = { type: 'json_object' };
     } else {
       body.max_tokens = this.outputBudget(4096);
+      // Resposta falada, sem pensar antes: solto demais, o modelo local embaralhava palavra ("máxsd36").
+      if (this.isLocal && cfg?.thinkingOff) body.temperature = 0.3;
     }
     // Local: prompt + max_tokens must fit the window (vLLM 400s otherwise; others run out of
     // window mid-answer). Cloud keeps the number above untouched.
@@ -1016,8 +1050,10 @@ export class AIEngine {
     }
     // Teto de pensamento NO SERVIDOR (agente local) — ver LOCAL_SERVER_THINK_TOKENS. Quem não
     // conhece o campo ignora; quem recusar, para de receber (abaixo, no tratamento do erro).
-    if (this.isLocal && isAgentMode && !cfg?.thinkingOff && !this.budgetKnobRejected.has(key)) {
-      body.reasoning_budget_tokens = LOCAL_SERVER_THINK_TOKENS;
+    // Criando uma página, o teto é curto: sem ele o modelo escrevia o jogo inteiro no pensamento, e outra vez
+    // na resposta (medido: 22 mil tokens e nada na tela; com o teto, o código começa em ~15s).
+    if (this.isLocal && (isAgentMode || this.maker) && !cfg?.thinkingOff && !this.budgetKnobRejected.has(key)) {
+      body.reasoning_budget_tokens = this.maker ? MAKER_THINK_TOKENS : LOCAL_SERVER_THINK_TOKENS;
     }
     // Auth OPCIONAL no modo local (llama.cpp/LM Studio geralmente não pedem chave). Sem chave
     // não mandamos o header — nada de 'Bearer ' vazio/fabricado.
@@ -1154,7 +1190,7 @@ export class AIEngine {
         const wrap = (d: string) => { sawDelta = true; try { onDelta!(d); } catch {} };
         const metrics: { usage?: any; finish?: string } = {};
         // Soft thinking budget: agent steps only. A chat answer may legitimately think long.
-        const thinking = this.isLocal && isAgentMode ? ThinkingBudget.forStep(this.stepTokens.get(key) ?? 0) : undefined;
+        const thinking = this.isLocal && this.maker ? MAKER_THINKING() : this.isLocal && isAgentMode ? ThinkingBudget.forStep(this.stepTokens.get(key) ?? 0) : undefined;
         const live = this.liveMeter();
         const thinkWrap = (d: string) => { wrap(d); if (this.isLocal) live.add(d); };
         // Until the first token the clock is what is left of the request's first-chunk budget
@@ -1187,6 +1223,7 @@ export class AIEngine {
         } catch (e: any) {
           // Runaway thinking: retry THIS step once with thinking off. The next step thinks again.
           if (e instanceof LocalRequestError && e.code === 'THINKING_BUDGET' && this.isLocal && !cfg?.thinkingOff) {
+            if (this.maker) onDelta?.('</think>');
             appendLog(`[Local] thinking longo demais em "${model}" (${e.message}) → este passo sem thinking`);
             abandon();
             return this.openAICompat(messages, isAgentMode, onDelta, signal, { model, jsonMode, maxTokens, depth, noStream: cfg?.noStream, noStreamOptions: cfg?.noStreamOptions, thinkingOff: true });
@@ -1322,7 +1359,7 @@ export class AIEngine {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${this.apiKey}`,
       },
-      body: JSON.stringify(body, wellFormed),
+      body: JSON.stringify(this.forMaker(body), wellFormed),
     }, 45000, signal);
 
     if (!res.ok) {
@@ -1350,8 +1387,9 @@ export class AIEngine {
     if (isAgentMode) body.response_format = { type: 'json_object' };
     if (streaming) body.stream = true;
 
+    this.forMaker(body);
     // timeout abortável (≠ pendurar pra sempre numa rede ruim) — mesmo padrão do resto do arquivo
-    const res = await fetchWithTimeout(`${this.baseUrl}/v1/chat/completions`, {
+    const send = () => fetchWithTimeout(`${this.baseUrl}/v1/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1359,6 +1397,9 @@ export class AIEngine {
       },
       body: JSON.stringify(body, wellFormed),
     }, 45000, signal);
+    let res = await send();
+    // Alguns modelos daqui não aceitam o teto de uma página inteira: volta ao de sempre.
+    if (this.maker && (res.status === 400 || res.status === 422)) { body.max_tokens = 4096; res = await send(); }
 
     if (!res.ok) {
       throw new Error(`NVIDIA NIM API error ${res.status}: ${await res.text()}`);
@@ -1461,7 +1502,7 @@ export class AIEngine {
     if (streaming) body.stream = true;
 
     const t0 = Date.now();
-    const bodyJson = JSON.stringify(body, wellFormed);
+    const bodyJson = JSON.stringify(this.forMaker(body), wellFormed);
     const sizeKB = (bodyJson.length / 1024).toFixed(0);
     const logMsg1 = `[DeepSeek] → POST /v1/chat/completions (${sizeKB}KB, model=${model})`;
     console.log(logMsg1);
@@ -1668,7 +1709,7 @@ export class AIEngine {
 
   private async callOllama(messages: Message[], isAgentMode: boolean, onDelta?: (d: string) => void, signal?: AbortSignal, forceNoStream = false, thinkingOff = false, resend = 0): Promise<string> {
 
-    const systemMsg = (isAgentMode ? BROWSER_AGENT_SYSTEM_PROMPT : CHAT_ASSISTANT_SYSTEM_PROMPT) + langSuffix() + this.engineIdentity(isAgentMode);
+    const systemMsg = this.systemPromptText(isAgentMode);
     // Images arrive here only when resolveVision() allowed them (mode + capability gate).
     const resolvedModel = await this.resolveOllama();
     // Modelo de RACIOCÍNIO (gpt-oss/harmony, qwen3, deepseek-r1): pensa antes de responder.
@@ -1699,8 +1740,8 @@ export class AIEngine {
     // Agent mode streams too: a silent 150s step looks hung, and a stream proves liveness.
     const streaming = shouldStream({ hasDelta: !!onDelta, isAgentMode, isLocal: true, noStream: forceNoStream, rejected: this.streamRejected.has(sKey) });
     // num_ctx first: num_predict is fitted to the room that window leaves after the prompt.
-    const numCtx = this.resolveNumCtx(sKey, isAgentMode);
     const promptTokens = estimateTokens([systemMsg, ...formatted.map(x => x.content)].join('\n'), messages.filter(x => x.image).length);
+    const numCtx = this.resolveNumCtx(sKey, isAgentMode, promptTokens);
     const numPredict = fitOutputToWindow({ budget: this.outputBudget(isAgentMode ? 16384 : 4096), window: numCtx, promptTokens });
     const body: any = {
       model,
@@ -1811,7 +1852,7 @@ export class AIEngine {
         const wrap = (d: string) => { sawDelta = true; try { onDelta!(d); } catch {} };
         const metrics: { usage?: any; finish?: string } = {};
         // Soft thinking budget: agent steps only. A chat answer may legitimately think long.
-        const thinking = isAgentMode ? ThinkingBudget.forStep(this.stepTokens.get(sKey) ?? 0) : undefined;
+        const thinking = this.maker ? MAKER_THINKING() : isAgentMode ? ThinkingBudget.forStep(this.stepTokens.get(sKey) ?? 0) : undefined;
         const live = this.liveMeter();
         const thinkWrap = (d: string) => { wrap(d); live.add(d); };
         const firstTokenMs = Math.max(1000, LOCAL_FIRST_CHUNK_MS - (Date.now() - t0));
@@ -1829,6 +1870,7 @@ export class AIEngine {
         } catch (e: any) {
           // Runaway thinking: retry THIS step once with think:false. The next step thinks again.
           if (e instanceof LocalRequestError && e.code === 'THINKING_BUDGET' && !thinkingOff) {
+            if (this.maker) onDelta?.('</think>');
             console.log(`[Ollama] thinking longo demais em ${model} (${e.message}) → este passo com think:false`);
             abandon();
             return this.callOllama(messages, isAgentMode, onDelta, signal, forceNoStream, true);

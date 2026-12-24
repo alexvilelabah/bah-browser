@@ -1,6 +1,8 @@
+import { siteOrder } from '../shared/site-order';
 import type { ObservedState } from './page-executor';
 import { googleLocaleParams } from './i18n';
 import { aiMayRecord } from './incognito';
+import { wantsDownloadedFile } from '../shared/recent-files';
 
 export interface SiteShortcut {
   id: string;
@@ -68,7 +70,7 @@ const LEARNED_SITES_KEY = 'learnedSiteProfiles.v1';
 // Ações que carregam DADO da tarefa (o valor anotado, o plano, a resposta) não ensinam "como
 // usar o site". Mostradas como dica numa tarefa seguinte, viravam resposta velha: medido, o
 // agente entregou como atual o preço do Mercado Livre anotado no dia anterior, por outro modelo.
-const TASK_DATA_ACTIONS = new Set(['store', 'plan', 'report', 'done']);
+const TASK_DATA_ACTIONS = new Set(['store', 'plan', 'report', 'done', 'open_download', 'web_search']);
 export function isTaskDataAction(type?: string): boolean {
   return TASK_DATA_ACTIONS.has(String(type || ''));
 }
@@ -110,6 +112,28 @@ export const SITE_SHORTCUTS: SiteShortcut[] = [
   { id: 'reddit', names: ['reddit'], url: 'https://www.reddit.com', searchUrl: 'https://www.reddit.com/search/?q={query}', notes: ['The home page may show a challenge. Prefer direct search URLs for safe exploration.'] },
   { id: 'gmail', names: ['gmail'], url: 'https://mail.google.com', notes: ['Requires Google login/cookies.'] },
 ];
+
+/** Só o nome de um site conhecido ("YouTube", "o Gmail") → o endereço dele. */
+export function knownSiteUrl(name: string): string | null {
+  const n = normalize(name).replace(/[.,;!?]+$/, '').trim();
+  return SITE_SHORTCUTS.find(s => s.names.some(x => normalize(x) === n))?.url ?? null;
+}
+
+const SITE_LABEL: Record<string, string> = { youtube: 'YouTube', x: 'X', github: 'GitHub', mercadolivre: 'Mercado Livre', gmail: 'Gmail' };
+
+/** Pedido que é só abrir ou pesquisar num site conhecido → endereço pronto, sem IA. */
+export function directSite(command: string, lang: string): { url: string; say: 'open' | 'search' | 'images'; site: string; what: string } | null {
+  const find = (name: string) => { const n = normalize(name).trim(); return SITE_SHORTCUTS.find(s => s.names.some(x => normalize(x) === n)); };
+  const order = siteOrder(command, name => !!find(name));
+  if (!order) return null;
+  if (order.kind === 'images') return { url: `https://www.google.com/search?${googleLocaleParams()}&pws=0&udm=2&q=${encodeURIComponent(order.what)}`, say: 'images', site: 'Google', what: order.what };
+  const site = find(order.site)!;
+  const label = SITE_LABEL[site.id] ?? site.id[0].toUpperCase() + site.id.slice(1);
+  if (order.kind === 'open') return { url: site.url, say: 'open', site: label, what: '' };
+  if (!site.searchUrl || site.id === 'google') return null;   // "pesquisa X no Google" quer a resposta, que vem na conversa
+  const base = site.id === 'wikipedia' ? `https://${lang}.wikipedia.org/w/index.php?search={query}` : site.searchUrl;
+  return { url: base.replace('{query}', encodeURIComponent(site.id === 'mercadolivre' ? order.what.replace(/\s+/g, '-') : order.what)), say: 'search', site: label, what: order.what };
+}
 
 export function findShortcutForCommand(command: string): SiteShortcut | undefined {
   const normalized = normalize(command);
@@ -481,6 +505,8 @@ export function detectQuickAction(command: string, opts?: { forceImage?: boolean
   // dizendo "você não entendeu, o manual em PDF já está aberto" virou uma busca no
   // Google pela própria reclamação dele.
   if (isForeignScript(command)) return null;
+  // "abre a música que você baixou" é o arquivo do computador (open_download), não uma busca no YouTube.
+  if (wantsDownloadedFile(command)) return null;
   let n = normalize(command);
 
   // CRIAR PLAYLIST — atalho DETERMINÍSTICO **só quando a IA é FRACA** (modo local Ollama
@@ -818,7 +844,9 @@ export function detectQuickAction(command: string, opts?: { forceImage?: boolean
     // casam watchVerb via 'coloc'/'toc' (do particípio "playing"), mas o pedido de verdade
     // é CONTROLAR o que já toca, não abrir um novo. !REFERS_TO_MY_PLAYLIST: coleção salva
     // do usuário. !IS_WHO_QUESTION: "quem é o cara que aparece no vídeo" é curiosidade.
-    if (!isDownload && !phraseCue && !pageCue && !IS_STOP_CONTROL_VERB.test(n) && !REFERS_TO_MY_PLAYLIST.test(n) && !IS_WHO_QUESTION.test(n) && !IS_CANNOT.test(n)
+    // "Abra o YouTube e me diga o nome do primeiro vídeo": quer a resposta, não um vídeo chamado "me diga".
+    const wantsAnswer = /\b(?:e|and|y)\s+(?:me\s+)?(?:diga|diz|conte|conta|fale|fala|leia|resum\w+|tell|say|read|summari\w+|dime|lee)\b/.test(n);
+    if (!wantsAnswer && !isDownload && !phraseCue && !pageCue && !IS_STOP_CONTROL_VERB.test(n) && !REFERS_TO_MY_PLAYLIST.test(n) && !IS_WHO_QUESTION.test(n) && !IS_CANNOT.test(n)
         && ((watchVerb && mediaWord) || someoneDoing)) {
       const STRIP = new Set(('mostre mostra mostrar mostrem me te ver veja vejam quero queria quiero assistir assista abre abra abrir ' +
         'toca tocar toque coloca colocar coloque poe poem bota botar pon poner ponme ponga ponte reproduz reproduzir reproducir reproduce alguem gente algum alguma ' +
@@ -1167,8 +1195,10 @@ function extractSearchQuery(command: string, site: SiteShortcut): string {
   const quoted = command.match(/["“”'‘’]([^"“”'‘’]{2,})["“”'‘’]/);
   if (quoted?.[1]) return quoted[1].replace(/\s+/g, ' ').trim();
 
-  let q = command;
-  for (const name of site.names) q = q.replace(new RegExp(escapeRegExp(name), 'ig'), ' ');
+  let q = command.replace(/(?:^|[\s,])(?:(?:pra|para) mim|por favor|a[ií]|for me|please)(?=[\s.,;:!?]|$)/ig, ' ');
+  // "abra o site do g1 e me diga as 3 principais notícias": o resto é tarefa, não palavra de busca.
+  q = q.replace(/\s*,?\s+(?:e|and|y)\s+(?:me\s+)?(?:diga|diz|fale|fala|conte|conta|veja|leia|resuma|clique|clica|compre|baixe|tell|say|read|click|buy|download|summari[sz]e|dime|lee)(?![\p{L}]).*$/iu, ' ');
+  for (const name of site.names) q = q.replace(new RegExp(`(?:(?:site|website|p[aá]gina|sitio)\\s+(?:(?:oficial\\s+)?(?:do|da|de|of|del)\\s+)?)?${anyAccent(name)}`, 'ig'), ' ');
   q = q
     .replace(/\b(abrir|abre|abr[aã]|entrar|ir|vai|va|no|na|em|de|do|da|dos|das|um|uma|uns|umas|o|a|os|as|me|diga|dizer|fale|qual|titulo|t[ií]tulo|nome|aberto|aberta|pesquisar|pesquise|buscar|busque|procure|clicar|clique|clip|clipe|video|v[ií]deo|videos|v[ií]deos|musica|m[uú]sica|musicas|m[uú]sicas|can[cç][aã]o|show|ao vivo|dar|like|curtir|gostei|assistir|tocar|play|deixar|deixe|fazer|postar|publicar|coment[aá]rio|comentar|comment|comments|legal|bom|boa|top|massa|ingles|ingl[eê]s|portugues|portugu[eê]s|open|watch|search|find|look|show|listen|download|save|get|grab|the|of|for|to|on|song|songs|track|movie)\b/ig, ' ')
     .replace(/\s+/g, ' ')
@@ -1176,8 +1206,14 @@ function extractSearchQuery(command: string, site: SiteShortcut): string {
     .replace(/\s+(e|and|com|do|da|de|no|na|o|a)[\s.,;:!?]*$/i, '')
     .replace(/\bsnoop\s+doog\b/i, 'snoop dogg')
     .replace(/\s+(e|and|com|do|da|de|no|na|o|a)[\s.,;:!?]*$/i, '')
-    .trim();
-  return q;
+    .replace(/^[\s.,;:!?]+|[\s.,;:!?]+$/g, '');
+  return q;   // "Abre o YouTube.": a voz põe ponto final, e sobrava uma busca por "."
+}
+
+/** "wikipedia" casa com "Wikipédia". */
+function anyAccent(name: string): string {
+  const same: Record<string, string> = { a: 'aáàâã', e: 'eéê', i: 'ií', o: 'oóôõ', u: 'uúü', c: 'cç', n: 'nñ' };
+  return escapeRegExp(normalize(name)).replace(/[aeioucn]/g, ch => `[${same[ch]}]`);
 }
 
 function escapeRegExp(value: string): string {

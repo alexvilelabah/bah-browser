@@ -1,0 +1,119 @@
+import { test } from 'node:test';
+import assert from 'node:assert';
+import { ackPhrase, cleanForSpeech, detectSpokenLang, firstNameFrom, isEchoOf, isNoiseUtterance, isSpokenNo, nextWait, soundsLikeOrder, spokenDone, spokenThought, spokenTitle, toSpokenSentences, SpeechStream } from '../../src/shared/spoken-text.ts';
+
+test('idioma vem da frase; sem pista, vale o da interface', () => {
+  assert.strictEqual(detectSpokenLang("Done! I created a playlist and it's playing now.", 'pt'), 'en');
+  assert.strictEqual(detectSpokenLang('Pronto! Criei uma playlist com dez músicas.', 'en'), 'pt');
+  assert.strictEqual(detectSpokenLang('Listo, creé la lista con las canciones.', 'en'), 'es');
+  assert.strictEqual(detectSpokenLang('Nirvana', 'pt'), 'pt');
+});
+test('não fala link, emoji nem markdown', () => {
+  assert.strictEqual(cleanForSpeech('✅ **Done!** See [the page](https://x.com/a) or https://y.com/b'), 'Done! See the page or');
+  assert.strictEqual(cleanForSpeech('Found:\n- one\n- two'), 'Found: one. two');
+});
+test('frases curtas, com limite; a primeira nunca some', () => {
+  assert.deepStrictEqual(toSpokenSentences('I found three mice under fifty dollars. The cheapest one costs nineteen.'), ['I found three mice under fifty dollars.', 'The cheapest one costs nineteen.']);
+  assert.deepStrictEqual(toSpokenSentences('Pronto! Criei a playlist.'), ['Pronto! Criei a playlist.']);
+  const longo = toSpokenSentences(Array(40).fill('This is one more sentence here.').join(' '), 100);
+  assert.ok(longo.join(' ').length <= 110 && longo.length >= 2);
+  assert.ok(toSpokenSentences('word '.repeat(300), 100)[0].length <= 100);
+  assert.deepStrictEqual(toSpokenSentences('🎉'), []);
+});
+test('ruído não vira pedido; "no", "stop" e "não" viram', () => {
+  for (const s of ['', '.', 'Hum.', 'uh', 'Mm-hmm', 'ah']) assert.ok(isNoiseUtterance(s), s);
+  for (const s of ['no', 'Stop.', 'Não', 'Oi', 'mais']) assert.ok(!isNoiseUtterance(s), s);
+});
+test('eco da própria voz é descartado; pedido sobre o mesmo assunto não', () => {
+  const falou = 'The Eiffel Tower is 330 metres tall, including the antenna. Want me to compare it with another one?';
+  assert.ok(isEchoOf('tower is 330 metres tall including', falou));
+  assert.ok(isEchoOf('the antenna', falou));
+  const pt = 'O Cristo Redentor tem 30 metros de altura, e 38 metros contando o pedestal. Quer saber mais?';
+  assert.ok(isEchoOf('Cristo redento tem 30 metro de altura e', pt));
+  for (const s of ['Para, para', 'E qual é a altura da torre Eiffel?', 'Quero saber quem fez']) assert.ok(!isEchoOf(s, pt), s);
+  for (const s of ['Stop', 'And how old is the Eiffel Tower?', 'Yes, compare it with Big Ben', 'Open YouTube']) assert.ok(!isEchoOf(s, falou), s);
+  assert.ok(!isEchoOf('hello', ''));
+});
+test('frase pronta em inglês é dita no idioma da conversa', () => {
+  const v = "Opened the video: Snoop Dogg - Drop It Like It's Hot (Official Music Video) ft. Pharrell Williams";
+  assert.strictEqual(spokenDone(v, 'pt'), "Tá na mão: Snoop Dogg, Drop It Like It's Hot.");
+  assert.strictEqual(spokenDone(v, 'en'), "Here you go: Snoop Dogg, Drop It Like It's Hot.");
+  assert.strictEqual(spokenTitle('KYA BAAT AY | TWEC | FULL HD MUSIC VIDEO'), 'KYA BAAT AY');
+  assert.match(spokenDone('✅ Playlist "Rock" (private) created in your account with 7 of 8 songs (the others were not found or failed to add). Playing now.', 'pt')!, /7 das 8/);
+  assert.match(spokenDone('✅ Playlist "Rock" created in your account with 8 of 8 songs. Playing now.', 'es')!, /las 8 canciones/);
+  assert.match(spokenDone('12 offers for "mouse". Cheapest: Mouse X — R$ 49,90 (Loja). Comparison table opened in a tab.', 'pt')!, /49,90 reais/);
+  assert.strictEqual(spokenDone('A Torre Eiffel tem 330 metros.', 'pt'), null);
+});
+test('título em inglês no meio da resposta não troca a voz', () => {
+  assert.strictEqual(detectSpokenLang("Prontinho, tocando Drop It Like It's Hot", 'pt', 3), 'pt');
+  assert.strictEqual(detectSpokenLang("Done! I created a playlist and it's playing now.", 'pt', 3), 'en');
+});
+test('"já vou" só quando pedem pra fazer algo', () => {
+  for (const s of ['Abre o YouTube para mim.', 'Pode abrir uma música do Snoop Dogg?', 'Toca Nirvana', 'Cria uma playlist', 'Open Wikipedia', 'Play some jazz', 'Can you find me a mouse?', 'Pon música']) assert.ok(soundsLikeOrder(s), s);
+  for (const s of ['Oi, tudo bem?', "I'm bored today", 'Qual a altura da Torre Eiffel?', 'Obrigado', 'How do I open a jar?', 'Abril foi bom']) assert.ok(!soundsLikeOrder(s), s);
+});
+test('pensamento curto é dito; relatório interno não', () => {
+  assert.strictEqual(spokenThought('Abrindo o YouTube pra você. Depois vejo o resto.'), 'Abrindo o YouTube pra você.');
+  assert.strictEqual(spokenThought('O usuário pediu para abrir o YouTube.'), null);
+  assert.strictEqual(spokenThought('The user wants a video.'), null);
+  assert.strictEqual(spokenThought('x'.repeat(120)), null);
+});
+test('nome da conta vira nome falado; conta genérica não', () => {
+  assert.strictEqual(firstNameFrom('alex'), 'Alex');
+  assert.strictEqual(firstNameFrom('Maria Souza'), 'Maria');
+  assert.strictEqual(firstNameFrom('joao.silva'), 'Joao');
+  assert.strictEqual(firstNameFrom('bruno92'), 'Bruno');
+  for (const s of ['User', 'Administrator', 'DESKTOP-9KX', 'pc', 'xptz', '1234', 'usuario', 'alexandresouzasilva', '']) assert.strictEqual(firstNameFrom(s), '', s);
+  assert.strictEqual(ackPhrase('pt', 0, 'Alex'), 'Ok Alex, deixa comigo!');
+  assert.ok(!ackPhrase('pt', 1, 'Alex').includes('Alex'));
+  assert.ok(!ackPhrase('en', 0).includes('undefined'));
+});
+test('idioma dos pedidos do dia a dia, com a tela em qualquer idioma', () => {
+  const casos: Record<string, string[]> = {
+    pt: ['Abre a Wikipédia e me diz a altura do Cristo Redentor.', 'Abre o YouTube para mim.', 'Pode abrir uma música do Snoop Dogg?', 'E a da Torre Eiffel?', 'Olá, tudo bem?', 'Cria uma playlist com dez músicas do Nirvana'],
+    en: ['Open Wikipedia and tell me how tall the Eiffel Tower is.', 'And the Statue of Liberty?', "Hey, I'm a bit bored today.", "Thanks, that's all.", 'Play some jazz', 'Can you find me a mouse?'],
+    es: ['Abre el YouTube y pon una canción de Shakira', '¿Cuál es la altura de la torre?', 'Hola, busca un ratón para mí'],
+  };
+  for (const l of ['pt', 'en', 'es'] as const) for (const tela of ['pt', 'en', 'es'] as const) for (const s of casos[l]) assert.strictEqual(detectSpokenLang(s, tela), l, `${tela}: ${s}`);
+});
+test('"só um momento" varia, não repete e vai espaçando', () => {
+  const used: string[] = [];
+  for (let i = 0; i < 6; i++) { const w = nextWait('pt', used); assert.ok(!used.includes(w.text)); assert.ok(w.speed >= 0.85 && w.speed <= 1.15); used.push(w.text); }
+  assert.notStrictEqual(nextWait('pt', used).text, used[5]);
+  assert.ok(nextWait('en', [], () => 0).afterMs >= 8000);
+  assert.ok(nextWait('en', used, () => 0).afterMs > nextWait('en', [], () => 0.99).afterMs);
+  assert.ok(nextWait('es', used, () => 0.999).text.length > 0);
+});
+test('pausa de segurança é falada no idioma da pessoa e pede clique', () => {
+  const aviso = '⚠️ Safety pause — this involves opening a file that can run programs on your computer. I will open "x.exe". Do you want me to continue?';
+  assert.match(spokenDone(aviso, 'pt')!, /programas.*clica no botão/);
+  assert.match(spokenDone('⚠️ Safety pause — this involves payment. I will click "Pagar".', 'es')!, /clic en el botón/);
+});
+test('downloads terminados são falados no idioma da pessoa', () => {
+  assert.match(spokenDone('Downloaded and opened: img-001.jpg', 'pt')!, /baixei e já abri/);
+  assert.match(spokenDone('Magic done! 1 images of "gato" saved to Downloads/gato/', 'pt')!, /a imagem está/);
+  assert.match(spokenDone('Magic done! 11 images of "gato" saved to Downloads/gato/', 'pt')!, /11 imagens de gato/);
+  assert.match(spokenDone('Song downloaded and saved to Downloads: x.mp3', 'pt')!, /Baixei/);
+});
+test('recusar por voz vale; autorizar por voz, não', () => {
+  for (const s of ['Não.', 'não, cancela', 'No', 'Cancel that', "Don't", 'Deixa pra lá', 'cancela']) assert.ok(isSpokenNo(s), s);
+  for (const s of ['Sim', 'pode', 'yes', 'ok', 'notícias de hoje', 'claro que sim', 'não sei o que é isso mas pode abrir sim']) assert.ok(!isSpokenNo(s), s);
+});
+test('sempre há uma frase de "já vou"', () => {
+  for (const l of ['en', 'pt', 'es'] as const) for (const n of [0, 1, 7, -3]) assert.ok(ackPhrase(l, n).length > 3);
+});
+
+test('a primeira parte falada é curta; as outras são frases', () => {
+  const p = toSpokenSentences('O dólar comercial tá em R$ 5,65 hoje, com o G1 marcando uns R$ 5,68 no fechamento. Quer que eu veja o histórico?');
+  assert.deepStrictEqual(p, ['O dólar comercial tá em R$ 5,65 hoje,', 'com o G1 marcando uns R$ 5,68 no fechamento.', 'Quer que eu veja o histórico?']);
+});
+
+test('resposta aos pedaços: fala o que já fechou e segura comando e pensamento', () => {
+  const run = (text: string) => { const s = new SpeechStream(/^(?:SEARCH|BROWSER)/); const out: string[] = []; for (const c of text) out.push(...s.push(c)); return [...out, ...s.end()]; };
+  assert.deepStrictEqual(run('Ele nasceu em Palmira, em Minas. Hoje a cidade tem o nome dele!'), ['Ele nasceu em Palmira, em Minas.', 'Hoje a cidade tem o nome dele!']);
+  assert.deepStrictEqual(run('SEARCH: onde nasceu Santos Dumont'), []);
+  assert.deepStrictEqual(run('BROWSER'), []);
+  assert.deepStrictEqual(run('<think>Hmm, vou ver. Pode ser.</think>Foi em 1906, em Paris.'), ['Foi em 1906, em Paris.']);
+  assert.deepStrictEqual(run('Sim.'), ['Sim.']);
+  assert.ok(run('Uma frase bem comprida que não acaba nunca mesmo. '.repeat(20)).join('').length < 330);
+});

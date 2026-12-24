@@ -212,6 +212,8 @@ In short:
 - Keep the copyright and license notice.
 - No warranty. Provided "as is".
 
+**Voice conversation** (Windows only for now) is an optional download and is not part of the installer. It uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0, contains [eSpeak NG](https://github.com/espeak-ng/espeak-ng), GPL v3), NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC BY 4.0), [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0) and [Silero VAD](https://github.com/snakers4/silero-vad) (MIT). Everything runs on your computer.
+
 ---
 
 ## Contact

@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Cifra (cofre do SO) o que vai pro disco; decifra na hora de carregar. Chave em texto puro só na memória.
   encryptSecret: (t: string): Promise<string> => ipcRenderer.invoke('secure:encrypt', t),
   decryptSecretSync: (t: string): string => { try { return ipcRenderer.sendSync('secure:decrypt-sync', t); } catch { return t; } },
-  setUILanguage: (lang: string) => ipcRenderer.invoke('ai:set-lang', lang),
+  setUILanguage: (lang: string, replyOnly?: boolean) => ipcRenderer.invoke('ai:set-lang', lang, replyOnly),
   // Valor ESTÁTICO, resolvido no carregamento do preload: o i18n do renderer roda de forma
   // síncrona no import e não pode esperar um invoke assíncrono.
   systemLocale: (() => { try { return String(ipcRenderer.sendSync('app:get-system-locale') || ''); } catch { return ''; } })(),
@@ -34,10 +34,37 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('app:zoom', listener);
     return () => ipcRenderer.removeListener('app:zoom', listener);
   },
-  aiChat: (message: string, pageContent?: string, stateless?: boolean, local?: boolean, tabId?: string, rawContext?: string, streamId?: string, image?: VisionImage) =>
-    ipcRenderer.invoke('ai:chat', message, pageContent, stateless, local, tabId, rawContext, streamId, image),
+  aiChat: (message: string, pageContent?: string, stateless?: boolean, local?: boolean, tabId?: string, rawContext?: string, streamId?: string, image?: VisionImage, quick?: boolean) =>
+    ipcRenderer.invoke('ai:chat', message, pageContent, stateless, local, tabId, rawContext, streamId, image, quick),
+  // Conversa por voz: microfone vai em blocos de 16 kHz; o texto e as frases faladas voltam.
+  voiceStatus: () => ipcRenderer.invoke('voice:status'),
+  // Baixar a voz: tamanho e andamento chegam em voice:event { kind: 'setup' }.
+  voiceSetup: () => ipcRenderer.invoke('voice:setup'),
+  voiceGet: (kind: 'light' | 'full') => ipcRenderer.invoke('voice:get', kind),
+  voicePause: () => ipcRenderer.invoke('voice:pause'),
+  voiceCancel: () => ipcRenderer.invoke('voice:cancel'),
+  voicePick: () => ipcRenderer.invoke('voice:pick'),
+  voiceHide: (on: boolean) => ipcRenderer.invoke('voice:hide', on === true),
+  voiceStart: () => ipcRenderer.invoke('voice:start'),
+  voiceStop: () => ipcRenderer.invoke('voice:stop'),
+  voiceAudio: (samples: Float32Array) => ipcRenderer.send('voice:audio', samples),
+  voiceReset: () => ipcRenderer.send('voice:reset'),
+  accountName: () => ipcRenderer.invoke('voice:account'),
+  voiceHush: (on: boolean) => ipcRenderer.send('voice:hush', on === true),
+  voiceSay: (text: string, lang: string, speed?: number) => ipcRenderer.invoke('voice:say', text, lang, speed),
+  onVoiceEvent: (cb: (e: any) => void) => {
+    const listener = (_e: any, p: any) => cb(p);
+    ipcRenderer.on('voice:event', listener);
+    return () => ipcRenderer.removeListener('voice:event', listener);
+  },
   // Botão Parar do chat: aborta o fetch da request identificada pelo streamId.
   chatCancel: (streamId: string) => ipcRenderer.invoke('ai:chat-cancel', streamId),
+  // Criar dentro da aba (jogo, site): a IA conectada escreve, a página mora em bah-app://<id>/.
+  aiMake: (message: string, local: boolean, streamId: string) => ipcRenderer.invoke('ai:make', message, local, streamId),
+  creationPut: (id: string, html: string, keep: boolean) => ipcRenderer.invoke('creation:put', id, html, keep),
+  creationRead: (id: string) => ipcRenderer.invoke('creation:read', id),
+  creationLatest: () => ipcRenderer.invoke('creation:latest'),
+  creationSave: (id: string, title: string) => ipcRenderer.invoke('creation:save', id, title),
   // Streaming do chat: pedaços da resposta chegam por evento conforme o modelo escreve.
   onChatDelta: (cb: (p: { streamId: string; delta: string }) => void) => {
     const listener = (_e: any, p: any) => cb(p);
@@ -256,6 +283,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cancelDownload: (id: string) => ipcRenderer.invoke('download:cancel', id),
   retryDownload: (id: string, url?: string) => ipcRenderer.invoke('download:retry', id, url),
   openFile: (target: string) => ipcRenderer.invoke('download:open-file', target),
+  openFileForAi: (target: string, opts?: { folder?: boolean; confirmed?: boolean }) => ipcRenderer.invoke('download:open-for-ai', target, opts),
   downloadVideo: (url: string, audioOnly?: boolean, count?: number, quality?: 'best' | 'low') =>
     ipcRenderer.invoke('media:download-video', url, audioOnly, count, quality),
   resolveVideo: (query: string) => ipcRenderer.invoke('media:resolve-video', query),

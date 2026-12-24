@@ -18,6 +18,7 @@ import { buildVideoChoices, formatBytes, looksRefused, PartsProgress, videoError
 import { buildVideoButtonScript, DEFAULT_VIDEO_BUTTON_LABELS, sanitizeVideoButtonLabels, type VideoButtonLabels } from './video-button-script';
 import { buildGenericVideoButtonScript } from './generic-video-button-script';
 import { classifyMediaResponse, MediaLog, sameSite, siteOf, toNetscapeCookies, type SniffedMedia } from './media-sniff';
+import { isIncognitoWc } from './incognito-session';
 
 interface Deps {
   getMainWindow: () => BrowserWindow | null;
@@ -238,6 +239,7 @@ export function setupVideoButton(deps: Deps) {
     const ext = choice.kind === 'audio' ? 'mp3' : 'mp4';
     // Mesmo nome que o arquivo vai ter (o yt-dlp grava "Título (1080p) [id].mp4").
     const filename = choice.kind === 'audio' || !choice.res ? `${job.title}.${ext}` : `${job.title} (${choice.res}p).${ext}`;
+    const fromPrivate = isIncognitoWc(webContents.fromId(job.wcId));   // visto agora: no fim a aba pode já ter fechado
     toRenderer({ id, state: 'started', filename, url: target.url, bytes: 0, totalBytes: choice.approxBytes });
     jobPage(job, { key: choice.key, state: 'started' });
 
@@ -301,7 +303,7 @@ export function setupVideoButton(deps: Deps) {
         job.state = 'done'; job.path = r.path;
         let size = 0;
         try { size = fs.statSync(r.path).size; } catch {}
-        toRenderer({ id, state: 'completed', path: r.path, filename: path.basename(r.path), bytes: size, totalBytes: size, speedBps: 0 });
+        toRenderer({ id, state: 'completed', path: r.path, filename: path.basename(r.path), bytes: size, totalBytes: size, speedBps: 0, private: fromPrivate });
         jobPage(job, { state: 'done' });
         return;
       }

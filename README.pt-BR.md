@@ -208,6 +208,8 @@ Em resumo:
 - Mantenha o aviso de copyright e licença.
 - Sem garantia. Vem "como está".
 
+A **conversa por voz** (só no Windows por enquanto) é um download opcional e não vai no instalador. Ela usa [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0, contém o [eSpeak NG](https://github.com/espeak-ng/espeak-ng), GPL v3), [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) da NVIDIA (CC BY 4.0), [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0) e [Silero VAD](https://github.com/snakers4/silero-vad) (MIT). Tudo roda no seu computador.
+
 ---
 
 ## Contato

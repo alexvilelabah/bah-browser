@@ -50,12 +50,17 @@ import { makeDomainMatcher, siteOf } from './cookie-domain';
 import { setupFrames } from './frames';
 import { setupHwMonitor } from './hw-monitor';
 import { setupTorrentManager } from './torrent-manager';
+import { setupVoiceManager } from './voice-manager';
+import { setupVoiceFiles } from './voice-setup';
 import { setupChromeExtensions } from './chrome-extensions';
 import { setupBookmarksIO } from './bookmarks-io';
 import { setupFaviconCache } from './favicon-cache';
 import { setupPagePrint } from './page-print';
 import { setupClearBrowsingData } from './clear-browsing-data';
+import { registerCreationScheme, setupCreations } from './creations';
 import { setupOutsideOpen, outsideRendererLoading, setupDefaultBrowser } from './default-browser';
+import { isProgramDownload } from '../shared/program-files';
+import { markFromInternet } from './download-mark';
 import { incognitoSession, isIncognitoWc, wipeIncognitoSession, setPrivateAi, isPrivateAi } from './incognito-session';
 import { parseHostsList, SAFE_BROWSING_MIN_HOSTS } from '../shared/safe-browsing';
 import { normalizeSearchSetting, buildSearchUrl, buildSuggestUrl, parseSuggestResponse, engineName, selectionLabel, type SearchEngineSetting } from '../shared/search-engines';
@@ -101,6 +106,7 @@ const MAIN_STRINGS: Record<'en' | 'pt' | 'es', Record<string, string>> = {
     'ext.perm.privacy': '• Change your privacy settings', 'ext.perm.cookies': '• Read and change cookies',
     'ext.perm.management': '• Manage your extensions', 'ext.perm.notifications': '• Show notifications',
     'ext.selfUninstall.detail': 'The extension asked to remove itself. Its data will be deleted too.',
+    'dl.program.message': 'Download this program?', 'dl.program.detail': '{file}\nFrom: {site}\n\nPrograms can change your computer. Download it only if you trust the site.', 'dl.program.yes': 'Download',
     'dl.noProxy.title': 'Download outside the proxy', 'dl.noProxy.message': 'This download will not go through the VPN or proxy your tabs use',
     'dl.noProxy.detail': 'Video downloads (the Download button) and torrents connect straight from your computer: the site and the other peers will see your real IP address. Downloads from links in your tabs still go through the proxy.',
     'dl.noProxy.continue': 'Download anyway', 'dl.noProxy.cancel': 'Cancel',
@@ -159,6 +165,7 @@ const MAIN_STRINGS: Record<'en' | 'pt' | 'es', Record<string, string>> = {
     'ext.perm.privacy': '• Mudar configurações de privacidade', 'ext.perm.cookies': '• Ler e alterar cookies',
     'ext.perm.management': '• Gerenciar suas extensões', 'ext.perm.notifications': '• Mostrar notificações',
     'ext.selfUninstall.detail': 'A própria extensão pediu para ser removida. Os dados dela também serão apagados.',
+    'dl.program.message': 'Baixar este programa?', 'dl.program.detail': '{file}\nDe: {site}\n\nProgramas podem mexer no seu computador. Só baixe se você confia no site.', 'dl.program.yes': 'Baixar',
     'dl.noProxy.title': 'Download fora do proxy', 'dl.noProxy.message': 'Este download não vai passar pela VPN ou pelo proxy que as abas usam',
     'dl.noProxy.detail': 'Os downloads de vídeo (o botão Baixar) e os torrents se conectam direto do seu computador: o site e os outros participantes vão ver o seu IP de verdade. Os downloads de links nas abas continuam passando pelo proxy.',
     'dl.noProxy.continue': 'Baixar mesmo assim', 'dl.noProxy.cancel': 'Cancelar',
@@ -217,6 +224,7 @@ const MAIN_STRINGS: Record<'en' | 'pt' | 'es', Record<string, string>> = {
     'ext.perm.privacy': '• Cambiar la configuración de privacidad', 'ext.perm.cookies': '• Leer y cambiar cookies',
     'ext.perm.management': '• Administrar tus extensiones', 'ext.perm.notifications': '• Mostrar notificaciones',
     'ext.selfUninstall.detail': 'La propia extensión pidió que la quitaran. Sus datos también se borrarán.',
+    'dl.program.message': '¿Descargar este programa?', 'dl.program.detail': '{file}\nDe: {site}\n\nLos programas pueden modificar tu computadora. Descárgalo solo si confías en el sitio.', 'dl.program.yes': 'Descargar',
     'dl.noProxy.title': 'Descarga fuera del proxy', 'dl.noProxy.message': 'Esta descarga no pasará por la VPN ni por el proxy que usan tus pestañas',
     'dl.noProxy.detail': 'Las descargas de video (el botón Descargar) y los torrents se conectan directamente desde tu computadora: el sitio y los demás participantes verán tu IP real. Las descargas de enlaces en tus pestañas siguen pasando por el proxy.',
     'dl.noProxy.continue': 'Descargar de todos modos', 'dl.noProxy.cancel': 'Cancelar',
@@ -272,6 +280,30 @@ async function allowDirectDownload(url: string, canAsk: boolean): Promise<boolea
     });
   }
   return directAsk;
+}
+
+// "Baixar este programa?": quando é a IA (ou a página sozinha) que quer baixar. Um aviso por vez. Página
+// insistente não empilha avisos (um "Cancelar" vale 30 s); pedido da IA (`wait`) espera a vez dele, pra
+// não contar como recusado o que a pessoa nem viu. true só com o clique da pessoa.
+let programAsking: Promise<unknown> | null = null;
+let programRefusedAt = 0;
+async function askProgramDownload(filename: string, url: string, wait = false): Promise<boolean> {
+  if (wait) while (programAsking) await programAsking;
+  else if (programAsking || Date.now() - programRefusedAt < 30000) return false;
+  let release = () => {};
+  programAsking = new Promise<void>(r => { release = r; });
+  try {
+    let site = url.slice(0, 80);
+    try { site = new URL(url).host || site; } catch {}
+    const opts: Electron.MessageBoxOptions = {
+      type: 'question', title: 'Bah', message: mt('dl.program.message'), detail: mt('dl.program.detail', { file: filename.slice(0, 120), site }),
+      buttons: [mt('dl.program.yes'), mt('dl.noProxy.cancel')], defaultId: 1, cancelId: 1, noLink: true,
+    };
+    mainWindow?.webContents.send('voice:event', { kind: 'ask-program' });   // conversando por voz, ele avisa que tem uma pergunta na tela
+    const r = await (mainWindow && !mainWindow.isDestroyed() ? dialog.showMessageBox(mainWindow, opts) : dialog.showMessageBox(opts));
+    if (r.response !== 0) programRefusedAt = Date.now();
+    return r.response === 0;
+  } catch { return false; } finally { programAsking = null; release(); }
 }
 
 function mt(key: string, vars?: Record<string, string>): string {
@@ -1585,8 +1617,9 @@ function setupIPC(): void {
 
   // i18n Fase 2: idioma em que o agente fala com o usuário (segue a UI). Vale pra
   // nuvem E local (engineLang é do módulo ai-engine, compartilhado).
-  ipcMain.handle('ai:set-lang', async (_event, lang: string) => {
+  ipcMain.handle('ai:set-lang', async (_event, lang: string, replyOnly?: boolean) => {
     setEngineLang(lang);
+    if (replyOnly === true) return;   // só o idioma da resposta (conversa por voz); a tela não muda
     // Persiste a escolha de idioma pra o BOOT ajustar o Accept-Language (--lang) na próxima
     // vez — assim os sites seguem o idioma escolhido (igual ao Chrome). Aplica no restart.
     try { fs.writeFileSync(path.join(app.getPath('userData'), 'ui-lang.flag'), lang); } catch {}
@@ -1711,7 +1744,33 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
     try { chatAborts.get(streamId)?.abort(); } catch {}
     return true;
   });
-  ipcMain.handle('ai:chat', async (_event, message: string, pageContent?: string, stateless?: boolean, local?: boolean, tabId?: string, rawContext?: string, streamId?: string, image?: VisionImage) => {
+  // A mensagem que a pessoa lê quando a IA falha (conversa e criação de página).
+  const aiErrorText = (err: any, engine: AIEngine, local: boolean): string => {
+    const m = err?.message ?? String(err);
+    if (local) {
+      const start = localBackendIsCompat()
+        ? 'Make sure your OpenAI-compatible server (llama.cpp/LM Studio/vLLM) is running and a model is loaded and selected.'
+        : 'Make sure Ollama is open and a model is downloaded and selected.';
+      return `Local AI failed: ${m}. ${start}`;
+    }
+    if (/401|403|api.?key|unauthorized|invalid.*key|\bsk-/i.test(m)) {
+      // Diz QUAL provedor rejeitou (antes culpava sempre o DeepSeek — um usuário com
+      // chave Mistral inválida lia "DeepSeek precisa de chave" e não entendia nada).
+      const prov = engine.getProvider();
+      const label = prov === 'mistral' ? 'Mistral' : prov === 'nvidia' ? 'NVIDIA NIM'
+        : prov === 'openai' ? 'OpenAI' : prov === 'anthropic' ? 'Anthropic' : 'DeepSeek';
+      // Sem chave nenhuma (nunca configurou) é um caso DIFERENTE de "configurou e foi
+      // rejeitada" — não existe mais fallback grátis pra disfarçar a diferença, então a
+      // mensagem tem que dizer qual dos dois é (o hint.noAi do renderer reconhece "not
+      // configured" e manda pras Configurações).
+      if (!engine.hasApiKey()) {
+        return `AI not configured — add an API key (DeepSeek, Mistral, NVIDIA) in settings (⚙️), or run a local model with Ollama.`;
+      }
+      return `${label} rejected your API key (invalid, expired or unauthorized). Check the ${label} key in settings (⚙️).`;
+    }
+    return m;
+  };
+  ipcMain.handle('ai:chat', async (_event, message: string, pageContent?: string, stateless?: boolean, local?: boolean, tabId?: string, rawContext?: string, streamId?: string, image?: VisionImage, quick?: boolean) => {
     // Em modo IA Local, chat e pesquisa usam o MODELO LOCAL (offline, sem chave).
     // Só cai na nuvem quando o modo local está desligado. (rawContext = doc anexado.)
     const engine = (local && localEngine) ? localEngine : aiEngine;
@@ -1722,37 +1781,31 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
     try {
       // Streaming: o renderer manda um streamId → os pedaços da resposta vão chegando
       // por evento e aparecem na tela conforme o modelo escreve (fallback: resposta cheia).
-      const onDelta = (streamId && !stateless)
+      const onDelta = streamId
         ? (delta: string) => { try { mainWindow?.webContents.send('ai:chat-delta', { streamId, delta }); } catch {} }
         : undefined;
-      const response = await engine.chat(message, pageContent, stateless, tabId, rawContext, onDelta, ac?.signal, image);
+      const response = await engine.chat(message, pageContent, stateless, tabId, rawContext, onDelta, ac?.signal, image, quick === true);
       return { response };
     } catch (err: any) {
-      const m = err?.message ?? String(err);
-      if (local) {
-        const start = localBackendIsCompat()
-          ? 'Make sure your OpenAI-compatible server (llama.cpp/LM Studio/vLLM) is running and a model is loaded and selected.'
-          : 'Make sure Ollama is open and a model is downloaded and selected.';
-        return { error: `Local AI failed: ${m}. ${start}` };
-      }
-      if (/401|403|api.?key|unauthorized|invalid.*key|\bsk-/i.test(m)) {
-        // Diz QUAL provedor rejeitou (antes culpava sempre o DeepSeek — um usuário com
-        // chave Mistral inválida lia "DeepSeek precisa de chave" e não entendia nada).
-        const prov = engine.getProvider();
-        const label = prov === 'mistral' ? 'Mistral' : prov === 'nvidia' ? 'NVIDIA NIM'
-          : prov === 'openai' ? 'OpenAI' : prov === 'anthropic' ? 'Anthropic' : 'DeepSeek';
-        // Sem chave nenhuma (nunca configurou) é um caso DIFERENTE de "configurou e foi
-        // rejeitada" — não existe mais fallback grátis pra disfarçar a diferença, então a
-        // mensagem tem que dizer qual dos dois é (o hint.noAi do renderer reconhece "not
-        // configured" e manda pras Configurações).
-        if (!engine.hasApiKey()) {
-          return { error: `AI not configured — add an API key (DeepSeek, Mistral, NVIDIA) in settings (⚙️), or run a local model with Ollama.` };
-        }
-        return { error: `${label} rejected your API key (invalid, expired or unauthorized). Check the ${label} key in settings (⚙️).` };
-      }
-      return { error: m };
+      return { error: aiErrorText(err, engine, !!local) };
     } finally {
       if (streamId) chatAborts.delete(streamId);
+    }
+  });
+
+  // "Faz um jogo": a IA conectada escreve a página inteira; o texto chega pelo mesmo canal da conversa.
+  ipcMain.handle('ai:make', async (_event, message: string, local: boolean, streamId: string) => {
+    const engine = (local && localEngine) ? localEngine : aiEngine;
+    if (!engine) return { error: 'AI not configured. Open the settings.' };
+    const ac = new AbortController();
+    chatAborts.set(streamId, ac);
+    try {
+      const text = await engine.make(message, (delta) => { try { mainWindow?.webContents.send('ai:chat-delta', { streamId, delta }); } catch {} }, ac.signal);
+      return { text };
+    } catch (err: any) {
+      return { error: aiErrorText(err, engine, !!local) };
+    } finally {
+      chatAborts.delete(streamId);
     }
   });
 
@@ -2476,7 +2529,7 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
   });
 
   // ═══ Agent-driven file download (images, pdfs...) into the user's Downloads ═══
-  // Executables are blocked by extension AND by content sniffing of the first bytes.
+  // Programs (by extension or by the first bytes) only go ahead after the user says yes.
   const BLOCKED_EXTENSIONS = /\.(exe|msi|bat|cmd|scr|com|pif|apk|dmg|pkg|deb|rpm|js|jse|vbs|vbe|wsf|ps1|jar|lnk|hta)(\?|#|$)/i;
 
   // Attach a DOCUMENT (PDF/Word/Markdown/txt) to ask about it: native dialog → extract
@@ -2939,7 +2992,8 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
   const downloadManager = setupDownloadManager({
     getMainWindow: () => mainWindow,
     uniqueDownloadPath,
-    blockedExtensions: BLOCKED_EXTENSIONS,
+    agentBusy: () => agentBusy,
+    askProgram: askProgramDownload,
   });
   downloadManager.attach(session.fromPartition('persist:browser'));
   downloadManager.attach(session.defaultSession);
@@ -2997,6 +3051,9 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
   videoButton.attachSniffer(session.fromPartition('persist:browser'));
   videoButton.attachSniffer(incognitoSession());   // aba anônima também (a lista fica só na memória)
   // Torrent (magnet/.torrent) — motor isolado num utilityProcess; reusa Downloads + trava de exe.
+  // Conversa por voz (motor local num processo separado). Só carrega quando a pessoa liga.
+  const voiceFiles = setupVoiceFiles({ getMainWindow: () => mainWindow, dir: path.join(app.getPath('userData'), 'voice-models') });
+  setupVoiceManager({ getMainWindow: () => mainWindow, files: voiceFiles.files });
   torrentManager = setupTorrentManager({
     getMainWindow: () => mainWindow,
     uniqueDownloadPath,
@@ -3004,11 +3061,19 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
     allowDirect: (uri) => allowDirectDownload(uri, true),
     directRefused: () => mt('dl.noProxy.refused'),
   });
+  // A IA quer um programa: só com o "Baixar" da pessoa. Aí segue pelo gerenciador, como qualquer download.
+  const agentProgram = async (url: string, name: string) => {
+    if (!(await askProgramDownload(name, url, true))) return { success: false, reason: 'user_cancelled', error: `The user did not allow downloading ${name}. Respect it: do not try again or look for another source. Finish now.` };
+    downloadManager.downloadApproved(isPrivateAi() ? incognitoSession() : session.fromPartition(BROWSER_PARTITION), url);
+    return { success: true, started: name };
+  };
   ipcMain.handle('download:url', async (_e, url: string, filename?: string) => {
     try {
       if (!/^https?:\/\//i.test(url)) return { success: false, error: 'Only http(s) URLs can be downloaded.' };
-      if (BLOCKED_EXTENSIONS.test(url) || (filename && BLOCKED_EXTENSIONS.test(filename))) {
-        return { success: false, error: 'Blocked: executable/script files cannot be downloaded by the agent.' };
+      if (isProgramDownload(filename, url)) {
+        let name = filename || '';
+        try { name = name || decodeURIComponent(new URL(url).pathname.split('/').pop() || ''); } catch {}
+        return agentProgram(url, name || url);
       }
       // Full browser-like headers: Wikimedia (and many CDNs) reject generic/partial
       // User-Agents with 429/403. Referer helps with hotlink protection.
@@ -3089,7 +3154,7 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
       if (buf.length === 0) return { success: false, error: 'Empty file.' };
       // Content sniff: block Windows executables regardless of extension (MZ header)
       if (buf.length > 2 && buf[0] === 0x4d && buf[1] === 0x5a) {
-        return { success: false, error: 'Blocked: file content is a Windows executable.' };
+        return agentProgram(url, filename || url);   // programa disfarçado de outra coisa
       }
       // Derive a safe filename: explicit > URL basename > content-type guess
       const ctype = res.headers.get('content-type') || '';
@@ -3108,6 +3173,7 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
         target = path.join(dir, `${base.slice(0, dot)} (${i})${base.slice(dot)}`);
       }
       fs.writeFileSync(target, buf);
+      markFromInternet(target);
       console.log(`[Download] saved ${buf.length} bytes → ${target}`);
       return { success: true, info: { path: target, bytes: buf.length, contentType: ctype } };
     } catch (e: any) {
@@ -3138,6 +3204,7 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
   // As abas normais e as anônimas: o mesmo bloqueador, ligado/desligado junto (o bypass é pelo
   // site da aba ativa, seja ela qual for).
   const tabSessions = [session.fromPartition('persist:browser'), incognitoSession()];
+  setupCreations(tabSessions, () => mainWindow);
 
   function applyAdblockState(targetEnabled: boolean) {
     if (!blocker) return;
@@ -3739,6 +3806,7 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // o calço e a extensão morria com TypeError. O Electron repassa este switch a todo renderer.
 // NÃO é app.enableSandbox(): aquele apaga o --no-sandbox de quem precisa dele pra abrir.
 app.commandLine.appendSwitch('enable-sandbox');
+registerCreationScheme();
 
 // Aceleração de hardware (GPU): em alguns PCs com vídeo integrado/driver velho, abrir uma aba
 // nova dá "tela branca" (o compositor da GPU não pinta o 1º frame; só carrega com F5). O usuário

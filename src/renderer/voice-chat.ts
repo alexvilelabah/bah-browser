@@ -1,0 +1,308 @@
+// Conversa por voz, lado da tela: manda o microfone pro motor (main → voice-engine) e toca as frases.
+// Dá pra falar por cima. Enquanto o Bah fala, o microfone NÃO vai pro motor: passa pelo EchoGate, que
+// só abre quando ouve alguém mais alto que o eco da própria voz. Aí ele se cala e escuta. O que ainda
+// escapar (fim de frase ecoando na sala) cai na comparação com o que ele acabou de dizer.
+import { playBlop } from './blop';
+import { getLang } from './i18n';
+import { EchoGate, toDb } from '../shared/echo-gate';
+import { inOurLetters } from '../shared/heard-name';
+import { ackPhrase, ackPhrases, detectSpokenLang, firstNameFrom, isEchoOf, isNoiseUtterance, GOT_IT, nextWait, spokenDone, toSpokenSentences, type SpokenLang } from '../shared/spoken-text';
+
+/** off · loading · listening (à espera) · hearing (você está falando) · speaking · tab-sound (uma aba toca som). */
+export type VoiceMood = 'off' | 'loading' | 'listening' | 'hearing' | 'speaking' | 'tab-sound' | 'building';
+
+const api = () => (window as any).electronAPI;
+const WORKLET = `registerProcessor('bah-mic', class extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = new Float32Array(1600); this.n = 0; }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (ch) for (let i = 0; i < ch.length; i++) {
+      this.buf[this.n++] = ch[i];
+      if (this.n === this.buf.length) { this.port.postMessage(this.buf.slice()); this.n = 0; }
+    }
+    return true;
+  }
+});`;
+
+/** Volume percebido de um trecho, 0 a 1 (escala em decibéis, como o ouvido). */
+function loudness(a: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += a[i] * a[i];
+  const db = 10 * Math.log10(sum / (a.length || 1) + 1e-9);
+  return Math.max(0, Math.min(1, (db + 50) / 38));
+}
+
+const EDGES = [110, 350, 1000, 2600, 6000];   // Hz: voz, vogais, brilho, sopro
+function viewer(ctx: AudioContext, size: number): AnalyserNode {
+  const node = ctx.createAnalyser();
+  node.fftSize = size; node.smoothingTimeConstant = 0.45; node.minDecibels = -82; node.maxDecibels = -24;
+  return node;
+}
+
+export class VoiceChat {
+  mood: VoiceMood = 'off';
+  /** Idioma do último pedido FALADO: o "já vou" sai nele. */
+  lang: SpokenLang = 'en';
+  private stream: MediaStream | null = null;
+  private ctx: AudioContext | null = null;
+  private out: AudioContext | null = null;
+  private playing: AudioBufferSourceNode | null = null;
+  private volume: GainNode | null = null;
+  private meter: AnalyserNode | null = null;
+  private view: AnalyserNode | null = null;      // só para desenhar as ondas: o que ele fala…
+  private micView: AnalyserNode | null = null;   // …e o que a pessoa fala
+  private viewBuf = new Uint8Array(1024);
+  private meterBuf = new Float32Array(4096);   // ~85 ms: um bloco do microfone
+  private gate = new EchoGate();
+  private held: Float32Array[] = [];   // último meio segundo de microfone durante a fala
+  private micLevel = 0;
+  private said: Array<{ text: string; until: number }> = [];   // o que ele falou há pouco (pro eco)
+  private offEvent: (() => void) | null = null;
+  private tabSound = false;
+  private making = false;    // a IA está criando uma página: o microfone descansa (a máquina inteira é dela)…
+  private myWord = false;    // …a não ser que a pessoa toque na bolinha para falar
+  private turn = 0;        // muda quando a fala é cancelada: frase atrasada não toca
+  private queue: Promise<void> = Promise.resolve();
+  private speaking = 0;
+  private acks = 0;
+  private name = '';
+  private waitTimer: ReturnType<typeof setTimeout> | null = null;
+  private waitUsed: string[] = [];
+  private session = 0;     // muda ao ligar/desligar: um início atrasado não religa o microfone
+  private queued = 0;      // frases na fila, contando a que está tocando
+  private verdictBy = 0;   // a pessoa parou de falar: espera a transcrição até aqui antes de falar
+  private echoUntil = 0;   // só o que COMEÇOU antes disto pode ser eco
+
+  private onHeard: (text: string) => void;
+  private onMood: (m: VoiceMood) => void;
+  private onError: (e: string) => void;
+  constructor(onHeard: (text: string) => void, onMood: (m: VoiceMood) => void, onError: (e: string) => void) {
+    this.onHeard = onHeard; this.onMood = onMood; this.onError = onError;
+  }
+
+  private set(m: VoiceMood) { if (m !== this.mood) { this.mood = m; this.onMood(m); } }
+  private rest() { if (this.mood !== 'off') this.set(this.speaking ? 'speaking' : this.making && !this.myWord ? 'building' : this.tabSound ? 'tab-sound' : 'listening'); }
+
+  /** Começou ou terminou uma criação na aba. */
+  building(on: boolean) { if (on === this.making) return; this.making = on; this.myWord = false; if (this.mood !== 'loading' && this.mood !== 'hearing') this.rest(); }
+
+  async start(): Promise<void> {
+    if (this.mood !== 'off') return;
+    this.set('loading');
+    playBlop();
+    const mine = ++this.session;
+    const off = () => mine !== this.session;
+    const lang = getLang();
+    this.lang = lang === 'pt' || lang === 'es' ? lang : 'en';
+    try {
+      // Pega o microfone antes de carregar o motor: sem microfone, nem vale a espera.
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      if (off()) { stream.getTracks().forEach(t => t.stop()); return; }   // desligaram enquanto carregava
+      this.stream = stream;
+      // Tiraram o microfone da tomada: avisa, em vez de ficar verde sem ouvir nada.
+      stream.getAudioTracks()[0]?.addEventListener('ended', () => { if (!off()) { this.stop(); this.onError('microphone disconnected'); } });
+      this.offEvent = api().onVoiceEvent((e: any) => this.event(e));
+      const r = await api().voiceStart();
+      if (off()) return;
+      if (!r?.ok) throw new Error(r?.error || 'voice unavailable');
+      this.name = firstNameFrom(r.account);
+      const ctx = this.ctx = new AudioContext({ sampleRate: 16000 });
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
+      try { await ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+      if (off()) return;
+      const node = new AudioWorkletNode(ctx, 'bah-mic', { numberOfOutputs: 0 });
+      node.port.onmessage = (e) => { this.micLevel = loudness(e.data); this.fromMic(e.data); };
+      const mic = ctx.createMediaStreamSource(stream);
+      mic.connect(node);
+      mic.connect(this.micView = viewer(ctx, 1024));
+      this.out = new AudioContext();
+      this.volume = this.out.createGain();
+      this.volume.connect(this.out.destination);
+      this.meter = this.out.createAnalyser();
+      this.meter.fftSize = 4096;
+      this.volume.connect(this.meter);
+      this.volume.connect(this.view = viewer(this.out, 2048));
+      this.set('listening'); this.rest();
+      this.warmAcks();
+    } catch (e: any) {
+      if (off()) return;
+      this.stop();
+      this.onError(String(e?.message || e));
+    }
+  }
+
+  stop() {
+    this.session++;
+    this.waiting(false);
+    this.cancelSpeech();
+    this.offEvent?.(); this.offEvent = null;
+    this.stream?.getTracks().forEach(t => t.stop()); this.stream = null;
+    for (const c of [this.ctx, this.out]) { try { void c?.close(); } catch {} }
+    this.ctx = this.out = null; this.volume = null; this.meter = this.view = this.micView = null; this.micLevel = 0; this.said = [];
+    this.speaking = 0; this.tabSound = false; this.echoUntil = 0;
+    this.queue = Promise.resolve();   // uma frase presa no som fechado não pode calar a próxima conversa
+    void api().voiceStop();
+    this.set('off');
+  }
+
+  /** Clique no botão: se ele fala, cala; se uma aba toca som, silencia a aba; senão, desliga. */
+  tap() {
+    if (this.mood === 'off') void this.start();
+    else if (this.mood === 'speaking') this.cancelSpeech();
+    else if (this.mood === 'tab-sound') api().voiceHush(true);
+    else if (this.mood === 'building') { this.myWord = true; api().voiceHush(true); this.rest(); }
+    else this.stop();
+  }
+
+  /** A vez da pessoa acabou: devolve o som das abas silenciadas. */
+  release() { if (this.mood === 'off') return; api().voiceHush(false); if (this.myWord) { this.myWord = false; this.rest(); } }
+
+  private event(e: any) {
+    if (e.kind === 'error') { this.stop(); this.onError(e.error); return; }
+    if (this.mood === 'off' || this.mood === 'loading') { if (e.kind === 'tab-sound') this.tabSound = !!e.on; return; }
+    if (e.kind === 'tab-sound') { this.tabSound = !!e.on; this.rest(); }
+    else if (e.kind === 'ask-program') { this.waiting(false); this.say('⚠️ Download question'); }
+    else if (e.kind === 'talking') { if (e.on && !this.speaking) this.set('hearing'); else { if (this.mood === 'hearing') this.verdictBy = Date.now() + 1500; this.rest(); } }
+    else if (e.kind === 'heard') {
+      this.verdictBy = 0;
+      this.rest();
+      const text = inOurLetters(String(e.text || '')).trim();
+      const began = Date.now() - (Number(e.lasted) || 0) - 700;   // 700 = o silêncio que fecha a frase
+      // Eco só no rabo da fala. Depois disso, repetir as palavras dele é RESPOSTA ("o peso ou a história?" "a história").
+      if (isNoiseUtterance(text) || (began < this.echoUntil && isEchoOf(text, this.recentlySaid()))) return;
+      this.cancelSpeech();   // a pessoa seguiu em frente: o que ele ia dizer fica só escrito
+      const lang = detectSpokenLang(text, this.lang);
+      const changed = lang !== this.lang;
+      this.lang = lang;
+      this.onHeard(text);
+      if (changed) this.warmAcks();   // depois: o "já vou" deste pedido passa na frente
+    }
+  }
+
+  /** Deixa os "já vou" prontos no idioma da conversa: precisam sair na hora. */
+  private warmAcks() { for (const p of ackPhrases(this.lang, this.name)) void api().voiceSay(p, this.lang); }
+
+  /** Volume de agora (0 a 1) de quem está com a palavra — a esfera se mexe com ele. */
+  level(): number {
+    if (this.mood === 'speaking' && this.meter) { this.meter.getFloatTimeDomainData(this.meterBuf); return loudness(this.meterBuf); }
+    return this.mood === 'hearing' ? this.micLevel : this.mood === 'listening' ? this.micLevel * 0.3 : 0;
+  }
+
+  /** A força do som de agora em quatro faixas, do grave ao agudo (0 a 1): mexe a esfera e as ondas em volta. */
+  spectrum(bands: Float32Array): void {
+    const node = this.mood === 'speaking' ? this.view : this.mood === 'hearing' ? this.micView : null;
+    if (!node) { bands.fill(0); return; }
+    node.getByteFrequencyData(this.viewBuf);
+    const perHz = node.fftSize / node.context.sampleRate;
+    for (let i = 0; i < bands.length; i++) {
+      const from = Math.round(EDGES[i] * perHz), to = Math.min(node.frequencyBinCount, Math.round(EDGES[i + 1] * perHz));
+      let sum = 0;
+      for (let k = from; k < to; k++) sum += this.viewBuf[k];
+      bands[i] = sum / Math.max(1, to - from) / 255;
+    }
+  }
+
+  /** Espera a vez: não começa a falar por cima de quem está falando (nem antes de saber o que disse). */
+  private async myTurn(turn: number) {
+    while (turn === this.turn && (this.mood === 'hearing' || Date.now() < this.verdictBy)) await new Promise(r => setTimeout(r, 80));
+  }
+
+  private fromMic(chunk: Float32Array) {
+    if (this.tabSound || (this.making && !this.myWord)) return;
+    if (!this.speaking) { api().voiceAudio(chunk); return; }
+    this.held.push(chunk);
+    if (this.held.length > 6) this.held.shift();
+    if (!this.playing || !this.meter) return;
+    this.meter.getFloatTimeDomainData(this.meterBuf);
+    if (!this.gate.feed(toDb(chunk), toDb(this.meterBuf))) return;
+    // Alguém falou por cima: cala e entrega o começo da frase, que já tinha passado.
+    const start = this.held;
+    this.cancelSpeech();
+    this.echoUntil = Date.now() + 300;   // o começo guardado ainda tem eco misturado
+    for (const c of start) api().voiceAudio(c);
+  }
+
+  private recentlySaid(): string {
+    this.said = this.said.filter(s => s.until > Date.now());
+    return this.said.map(s => s.text).join(' ');
+  }
+
+  ack() { this.say(ackPhrase(this.lang, this.acks++, this.name)); }
+  /** Falou no meio de uma tarefa: confirma que ouviu. */
+  gotIt() { this.say(GOT_IT[this.lang]); }
+
+  /** Tarefa demorando: de vez em quando diz que continua nela. Conta a partir do último silêncio e só
+   *  fala se ninguém estiver falando. Chamar de novo com `true` recomeça a contagem. */
+  waiting(on: boolean) {
+    if (this.waitTimer) { clearTimeout(this.waitTimer); this.waitTimer = null; }
+    if (!on) { this.waitUsed = []; return; }
+    if (this.mood === 'off' || this.mood === 'loading') return;
+    const w = nextWait(this.lang, this.waitUsed);
+    this.waitTimer = setTimeout(() => {
+      this.waitTimer = null;
+      if (this.mood === 'listening' && !this.queued) { this.waitUsed.push(w.text); this.say(w.text, w.speed); }
+      this.waiting(true);
+    }, w.afterMs);
+  }
+
+  /** Fala um texto depois do que já está na fila. A próxima frase é gerada enquanto a atual toca. */
+  say(text: string, speed?: number) {
+    if (this.mood === 'off' || this.mood === 'loading') return;
+    const ready = spokenDone(text, this.lang);
+    const parts = toSpokenSentences(ready ?? text);
+    if (!parts.length) return;
+    const lang = ready ? this.lang : detectSpokenLang(parts.join(' '), this.lang, 3);
+    const turn = this.turn;
+    this.queued++;
+    // A voz já vai sendo preparada enquanto a frase anterior ainda toca.
+    const first = Promise.resolve(api().voiceSay(parts[0], lang, speed)).catch((e: any) => ({ ok: false, error: String(e) }));
+    this.queue = this.queue.then(async () => {
+      if (turn !== this.turn) return;
+      let next: any = first;
+      for (let i = 0; i < parts.length && turn === this.turn; i++) {
+        const a = await next;
+        // O microfone só fecha quando vai sair som: enquanto a frase é preparada ele continua ouvindo.
+        if (!i && !this.speaking) await this.myTurn(turn);
+        if (turn !== this.turn) return;
+        if (!this.speaking) { this.gate.begin(); this.held = []; api().voiceReset(); this.speaking = 1; }
+        this.rest();
+        next = i + 1 < parts.length ? api().voiceSay(parts[i + 1], lang, speed) : null;
+        if (a?.ok) { this.said.push({ text: parts[i], until: Date.now() + (a.samples.length / a.sampleRate) * 1000 + 20000 }); await this.play(a.samples, a.sampleRate); }
+        else console.warn('[Voice]', a?.error);
+      }
+      if (turn === this.turn && this.queued < 2) await new Promise(r => setTimeout(r, 400));   // eco da sala e atraso da placa de som
+    }).catch(e => console.warn('[Voice]', e)).then(() => {
+      if (turn !== this.turn) return;   // cancelSpeech já zerou tudo
+      this.queued = Math.max(0, this.queued - 1);
+      if (this.queued && this.speaking) return;   // tem mais frase na fila: segue falando
+      this.speaking = 0;
+      this.echoUntil = Date.now() + 200;
+      this.rest();
+    });
+  }
+
+  private play(samples: Float32Array, rate: number): Promise<void> {
+    const ctx = this.out;
+    if (!ctx || !samples?.length) return Promise.resolve();
+    return new Promise(resolve => {
+      const buf = ctx.createBuffer(1, samples.length, rate);
+      buf.copyToChannel(new Float32Array(samples), 0);
+      const src = ctx.createBufferSource();
+      src.buffer = buf; src.connect(this.volume ?? ctx.destination);
+      const end = () => { clearTimeout(stuck); if (this.playing === src) this.playing = null; resolve(); };
+      const stuck = setTimeout(end, buf.duration * 1000 + 3000);   // saída de som sumiu: segue a conversa
+      src.onended = end;
+      this.playing = src;
+      src.start();
+    });
+  }
+
+  cancelSpeech() {
+    this.turn++;
+    this.speaking = this.queued = 0;
+    this.held = [];
+    try { this.playing?.stop(); } catch {}
+    this.playing = null;
+    this.rest();
+  }
+}

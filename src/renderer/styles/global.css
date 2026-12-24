@@ -407,15 +407,6 @@ button.url-sec:hover{ background:rgba(255,255,255,0.08); }
 
 /* ⬇️ Painel de downloads (Ctrl+J) */
 .menu-btn.dl-active{ color:var(--accent); }
-/* "Sem atalhos": APAGADO = cinza (herda o padrão do .menu-btn); LIGADO = branco.
-   Sem laranja e sem fundo colorido — o destaque é só o contraste, no tom do navegador. */
-.menu-btn.noshort-on{ color:var(--text-primary); }
-/* Só o desenho pulsa entre cinza e laranja quando ligado — o botão (fundo/hover) fica igual. */
-.menu-btn.noshort-on svg{ animation: noshortGlow 1.8s ease-in-out infinite; }
-@keyframes noshortGlow{
-  0%, 100% { color:var(--text-secondary); }
-  50% { color:var(--accent); }
-}
 /* Passos da IA: ícone + número juntos (o número sozinho não diria nada). */
 .menu-btn.steps-btn{ gap:3px; width:auto; padding:0 7px; }
 .steps-num{ font-size:11px; font-weight:700; line-height:1; letter-spacing:-0.2px; }
@@ -1940,6 +1931,61 @@ body {
 .agent-side-panel-host .composer-mic:disabled { opacity:0.4; cursor:default; }
 .agent-side-panel-host .composer-mic.listening { background:#e5484d; color:#fff; border-color:#e5484d; animation:micPulse 1.1s ease-in-out infinite; }
 .agent-side-panel-host .composer-mic.busy { opacity:0.6; cursor:default; }
+/* Esfera da conversa por voz (VoiceOrb): só existe com a voz ligada. */
+.agent-side-panel-host .voice-orb {
+  align-self:center; flex:0 0 auto; display:flex; flex-direction:column; align-items:center; gap:0;
+  margin:4px auto -4px; padding:0; background:none; border:0; cursor:pointer; color:var(--text-muted);
+  animation:orbIn .45s cubic-bezier(.2,.9,.3,1.2);
+}
+.agent-side-panel-host .voice-orb:disabled { cursor:default; }
+.agent-side-panel-host .voice-orb canvas { display:block; transition:transform .2s var(--ease); }
+.agent-side-panel-host .voice-orb:hover:not(:disabled) canvas { transform:scale(1.05); }
+.agent-side-panel-host .voice-orb-label { font-size:12px; margin-top:-6px; }
+.agent-side-panel-host .voice-orb-plain { width:72px; height:72px; margin:22px; border-radius:50%; background:radial-gradient(circle at 35% 30%, #a5f0cf, #1f7a66); }
+.agent-side-panel-host .voice-orb-plain.tab-sound, .agent-side-panel-host .voice-orb-plain.building, .agent-side-panel-host .voice-orb-plain.loading { opacity:.45; }
+/* Só a voz: o painel inteiro escuro, com a esfera no meio (VoiceStage). */
+.agent-side-panel-host .voice-stage {
+  position:absolute; inset:0; z-index:60; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  background:#050505; border-radius:inherit; animation:stageIn .35s var(--ease);
+}
+.agent-side-panel-host .voice-stage .voice-orb { animation:none; margin:auto; width:100%; flex-direction:column-reverse; transform:translateY(-14px); }
+.agent-side-panel-host .voice-stage .voice-orb canvas { width:min(100%, 400px) !important; height:auto !important; aspect-ratio:1; }
+.agent-side-panel-host .voice-stage .voice-orb:hover:not(:disabled) canvas { transform:none; }
+/* A palavra fica logo acima da esfera; o canvas tem folga para o brilho, daí a margem negativa. */
+.agent-side-panel-host .voice-stage .voice-orb-label { font-size:15px; letter-spacing:.02em; margin:0 0 -28px; color:#7fb8a2; transition:color .3s; z-index:1; }
+.agent-side-panel-host .voice-stage .voice-orb.thinking .voice-orb-label { color:#a9efd0; animation:orbThink 1.8s ease-in-out infinite; }
+.agent-side-panel-host .voice-stage .voice-orb.tab-sound .voice-orb-label, .agent-side-panel-host .voice-stage .voice-orb.building .voice-orb-label { color:#6f8a80; }
+.agent-side-panel-host .voice-stage .voice-orb-plain { width:230px; height:230px; margin:60px; }
+@keyframes orbThink { 0%, 100% { opacity:.5; } 50% { opacity:1; } }
+.agent-side-panel-host .voice-stage-row { position:absolute; bottom:18px; left:0; right:0; display:flex; justify-content:center; gap:8px; flex-wrap:wrap; padding:0 12px; }
+.agent-side-panel-host .voice-stage-row button { border:1px solid #2a2826; background:transparent; color:#8d8880; font-size:12px; padding:6px 12px; border-radius:999px; cursor:pointer; transition:color .15s, border-color .15s; }
+.agent-side-panel-host .voice-stage-row button:hover { color:#f2eee8; border-color:#55514b; }
+.agent-side-panel-host .voice-stage-row button:focus-visible { outline:2px solid var(--accent); }
+.agent-side-panel-host .voice-inline { position:relative; display:flex; justify-content:center; flex:0 0 auto; }
+.agent-side-panel-host .voice-inline-big { position:absolute; right:12px; top:8px; display:inline-flex; padding:6px; border:0; border-radius:8px; background:none; color:var(--text-muted); cursor:pointer; }
+.agent-side-panel-host .voice-inline-big:hover { background:var(--bg-hover); color:var(--text-primary); }
+/* O convite da voz: a palavra em cima da esfera, o tamanho embaixo (VoiceInvite). */
+.agent-side-panel-host .voice-invite { position:relative; flex:0 0 auto; display:flex; flex-direction:column; align-items:center; padding:12px 34px 10px; text-align:center; }
+.agent-side-panel-host .voice-invite .voice-orb { flex-direction:column-reverse; margin:0 auto; }
+.agent-side-panel-host .voice-invite .voice-orb-label { font-size:13.5px; font-weight:500; margin:0 0 -8px; color:var(--text-primary); z-index:1; font-variant-numeric:tabular-nums; }
+.agent-side-panel-host .voice-invite.failed .voice-orb-label { color:#e5877f; }
+.agent-side-panel-host .voice-invite-under { font-size:12px; line-height:1.45; color:var(--text-muted); margin-top:-8px; max-width:290px; text-wrap:balance; font-variant-numeric:tabular-nums; }
+.agent-side-panel-host .voice-invite-row { display:flex; flex-wrap:wrap; justify-content:center; gap:2px 14px; margin-top:7px; }
+.agent-side-panel-host .voice-invite-row button { border:0; background:none; padding:3px 2px; font-size:12px; color:var(--text-muted); text-decoration:underline; text-decoration-color:transparent; text-underline-offset:3px; cursor:pointer; transition:color .15s, text-decoration-color .15s; }
+.agent-side-panel-host .voice-invite-row button:hover { color:var(--text-primary); text-decoration-color:currentColor; }
+.agent-side-panel-host .voice-invite-row button:focus-visible, .agent-side-panel-host .voice-invite-x:focus-visible { outline:2px solid var(--accent); border-radius:4px; }
+.agent-side-panel-host .voice-invite-x { position:absolute; right:10px; top:8px; border:0; background:none; color:var(--text-muted); font-size:12px; padding:6px; border-radius:8px; cursor:pointer; }
+.agent-side-panel-host .voice-invite-x:hover { background:var(--bg-hover); color:var(--text-primary); }
+/* Com conversa na tela, o convite não rouba o lugar dela. */
+.agent-side-panel-host .voice-invite.small { padding:4px 34px 6px; }
+.agent-side-panel-host .voice-invite.small .voice-orb canvas { width:64px !important; height:64px !important; }
+@keyframes stageIn { from { opacity:0; } to { opacity:1; } }
+@keyframes orbIn { from { opacity:0; transform:scale(.7); } to { opacity:1; transform:none; } }
+/* Conversa por voz: a cor diz de quem é a vez. */
+.agent-side-panel-host .composer-voice.listening { background:var(--bg-tertiary); color:#3fb27f; border-color:#3fb27f; animation:none; }
+.agent-side-panel-host .composer-voice.hearing { background:#3fb27f; color:#fff; border-color:#3fb27f; }
+.agent-side-panel-host .composer-voice.speaking { background:var(--accent, #d97757); color:#fff; border-color:transparent; }
+.agent-side-panel-host .composer-voice.tab-sound, .agent-side-panel-host .composer-voice.building { opacity:.55; border-style:dashed; }
 @keyframes micPulse { 0%,100% { box-shadow:0 0 0 0 rgba(229,72,77,0.55); } 50% { box-shadow:0 0 0 6px rgba(229,72,77,0); } }
 /* Menu "+" estilo Claude: anexar / gerar imagem. À esquerda; mic+enviar à direita. */
 .agent-side-panel-host .composer-spacer { flex:1 1 auto; min-width:8px; }
@@ -1973,22 +2019,8 @@ body {
 .agent-side-panel-host .composer-limit.open { background:var(--bg-hover); color:var(--text-primary); }
 .agent-side-panel-host .composer-limit.on { color:var(--text-primary); border-color:var(--text-secondary); }
 .agent-side-panel-host .composer-limit-val { font-size:11px; font-variant-numeric:tabular-nums; }
-/* Selo ON/OFF do botão de atalhos: o estado precisa ser LEGÍVEL, não adivinhado pela cor.
-   Cor sozinha não diz nada — quem chega no produto não sabe se aceso é ligado ou desligado. */
-.agent-side-panel-host .composer-onoff {
-  font-size:9px; font-weight:700; letter-spacing:.04em;
-  padding:1px 5px; border-radius:999px;
-  background:var(--bg-hover); color:var(--text-muted);
-}
-.agent-side-panel-host .composer-shortcuts.on .composer-onoff { background:var(--accent,#c96442); color:#fff; }
-/* A linha de baixo do chat não pode empurrar o Enviar pra fora da caixa. Com a IA Local
-   ligada entra o botão de atalhos; em painel estreito ele fica só com o raio + LIG/DESL
-   (o nome continua na dica do mouse) e, no limite, ainda encolhe em vez de transbordar. */
+/* A linha de baixo do chat não pode empurrar o Enviar pra fora da caixa. */
 .agent-side-panel-host .composer-bar { container-type:inline-size; min-width:0; }
-.agent-side-panel-host .composer-shortcuts { flex:0 1 auto; min-width:0; overflow:hidden; }
-@container (max-width: 420px) {
-  .agent-side-panel-host .composer-shortcuts .composer-limit-val { display:none; }
-}
 .agent-side-panel-host .composer-limit-menu { min-width:150px; }
 .agent-side-panel-host .composer-limit-menu button.on { background:var(--bg-hover); color:var(--text-primary); font-weight:600; }
 .agent-side-panel-host .composer-plus-menu button {
@@ -2581,3 +2613,41 @@ body {
 .jsdialog-input{ height:32px; padding:0 10px; border-radius:8px; border:1px solid var(--border); background:var(--bg-primary); color:var(--text-primary); font:inherit; font-size:13px; }
 .jsdialog-foot{ gap:8px; }
 .jsdialog .tour-btn:not(.tour-btn-primary){ background:rgba(255,255,255,0.08); color:var(--text-primary); }
+
+/* ── Criar dentro da aba: a página em cima, o código embaixo, a barra no meio ── */
+.webview-area.mk-dragging webview{ pointer-events:none; }
+.webview-area:not(.mk-dragging) .mk-panel,.webview-area:not(.mk-dragging) .webview-container.mk-split{ transition:top .35s var(--ease), height .35s var(--ease); }
+.mk-panel{ position:absolute; left:0; right:0; bottom:0; z-index:5; display:flex; flex-direction:column; min-height:36px; background:#1b1a19; overflow:hidden; }
+.main-content.ai-open .mk-panel{ border-radius:0 0 12px 12px; }
+.mk-bar{ position:relative; flex:0 0 36px; display:flex; align-items:center; gap:10px; padding:0 8px 0 12px; background:var(--bg-tertiary); border-top:1px solid var(--border-bright); cursor:ns-resize; touch-action:none; font-size:12px; outline:none; }
+.mk-bar:focus-visible{ box-shadow:inset 0 0 0 1px var(--accent); }
+.mk-grip{ position:absolute; top:3px; left:50%; width:44px; height:3px; margin-left:-22px; border-radius:2px; background:var(--text-muted); opacity:.6; }
+.mk-bar:hover .mk-grip,.mk-dragging .mk-grip{ background:var(--accent); opacity:1; }
+.mk-phase{ font-weight:700; color:var(--text-primary); white-space:nowrap; }
+.mk-bar.working .mk-phase{ color:var(--accent-hover); }
+.mk-parts{ flex:1; min-width:0; display:flex; gap:6px; overflow:hidden; }
+.mk-part{ flex:none; padding:1px 8px; border-radius:var(--radius-pill); color:var(--text-secondary); background:rgba(255,255,255,.05); white-space:nowrap; }
+.mk-part.done{ color:#8fd3a8; background:rgba(16,185,129,.12); animation:msgIn .25s ease; }
+.mk-bar button{ flex:none; height:24px; padding:0 10px; border-radius:7px; border:1px solid var(--border-bright); background:transparent; color:var(--text-secondary); font-size:12px; cursor:pointer; }
+.mk-bar button:hover{ color:var(--text-primary); background:rgba(255,255,255,.06); }
+.mk-bar .mk-x{ padding:0 7px; border-color:transparent; }
+.mk-code{ flex:1; min-height:0; overflow:auto; padding:8px 14px; contain:strict; font:12px/1.5 Consolas,'SF Mono',Menlo,monospace; color:#d6d2cb; white-space:pre-wrap; word-break:break-word; user-select:text; }
+.mk-plan{ color:#8d877d; font-style:italic; }
+.mk-c{ color:#7d776d; } .mk-s{ color:#a5c98b; } .mk-t{ color:#e0895f; } .mk-k{ color:#c792ea; } .mk-n{ color:#e5c07b; }
+
+/* Música sem página: o controle na barra de cima. */
+.music-chip{ display:inline-flex; align-items:center; height:28px; padding:0 4px 0 8px; margin:0 4px; border-radius:14px; background:var(--bg-hover); color:var(--text-secondary); min-width:0; }
+.music-chip button{ display:inline-flex; align-items:center; justify-content:center; height:24px; min-width:24px; padding:0; border:none; border-radius:12px; background:transparent; color:inherit; cursor:pointer; }
+.music-chip button:hover{ color:var(--text-primary); }
+.music-chip button:focus-visible{ outline:2px solid var(--accent); }
+.music-chip button:disabled{ cursor:default; opacity:.6; }
+.music-chip .music-name{ gap:7px; font-size:12px; margin-right:4px; min-width:0; }
+.music-chip .music-name span{ max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.music-chip i{ display:inline-flex; align-items:flex-end; gap:2px; height:11px; }
+.music-chip i b{ width:2px; height:4px; background:var(--accent); border-radius:1px; }
+.music-chip.on i b{ height:11px; transform-origin:bottom; animation:musicBar .9s steps(6) infinite alternate; }
+.music-chip.on i b:nth-child(2){ animation-delay:-.5s; }
+.music-chip.on i b:nth-child(3){ animation-delay:-.2s; }
+@keyframes musicBar{ from{ transform:scaleY(.25); } to{ transform:scaleY(1); } }
+@media (prefers-reduced-motion: reduce){ .music-chip.on i b{ animation:none; } }
+@media (max-width: 900px){ .music-chip .music-name span{ max-width:80px; } }

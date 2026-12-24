@@ -6,6 +6,12 @@ import { AISettings, LocalProvider, LocalSettings } from '../store';
 import { resolveVisionMode, type VisionMode } from '../../shared/vision';
 import { detectQuickAction, getInitialShortcutAction, commandHasExplicitUrl, pointsAtOpenScreen, vagueRequestKind } from '../site-knowledge';
 import { speak, stopSpeaking } from '../tts';
+import { VoiceChat, type VoiceMood } from '../voice-chat';
+import VoiceOrb from './VoiceOrb';
+import VoiceStage from './VoiceStage';
+import VoiceInvite, { type VoiceSetup } from './VoiceInvite';
+import { playBlop } from '../blop';
+import { isSpokenNo, soundsLikeOrder, spokenDone, spokenThought } from '../../shared/spoken-text';
 import { parseRepeatIntent } from '../macros';
 import { fmtUsd } from '../pricing';
 
@@ -18,7 +24,6 @@ export interface StepRecord {
   resultSummary?: string;
   urlAfter?: string;
   recovery?: { decision: string; reason: string };
-  screenshot?: string;          // small thumbnail dataUrl (replay)
   fromQueue?: boolean;          // executed from a batched action queue (no LLM call)
   durationMs?: number;          // wall-clock time of the whole step (slowness made visible)
 }
@@ -28,10 +33,11 @@ export type AgentProgressEvent =
   | { kind: 'manual_help'; message: string; instruction: string; onContinue: () => void }
   | { kind: 'confirm'; message: string; label: string; risk: string; onConfirm: () => void; onCancel: () => void }
   | { kind: 'plan_preview'; goal: string; steps: string[]; autoRunMs?: number; onApprove: () => void; onEdit: (goal: string) => void; onCancel: () => void; onHold?: () => void }
-  | { kind: 'thought'; message: string }
+  | { kind: 'thought'; message: string; acting?: boolean }
   | { kind: 'action'; action: BrowserAction }
   | { kind: 'result'; action: BrowserAction; result: any }
   | { kind: 'media'; mediaKind: 'image' | 'audio' | 'video'; paths: string[]; dir: string; total: number; label: string }
+  | { kind: 'say'; text: string }   // conversa por voz: trecho da resposta, falado enquanto o resto é escrito
   | { kind: 'step'; step: StepRecord };
 
 interface ActionResult {
@@ -39,6 +45,7 @@ interface ActionResult {
   results?: Array<{ action?: BrowserAction; description?: string; result: any }>;
   done?: BrowserAction;
   error?: string;
+  sources?: Array<{ title: string; url: string; site?: string }>;
 }
 
 // Unified feed: agent activity + chat, interleaved chronologically (Comet-style).
@@ -47,7 +54,7 @@ type FeedData =
   | { kind: 'task'; text: string }
   | { kind: 'chat-user'; text: string; file?: string }
   | { kind: 'chat-assistant'; text: string; suggestedCommand?: string; sources?: Array<{ title: string; url: string; site?: string }>; localFailed?: boolean; thinking?: string; thinkSecs?: number }
-  | { kind: 'event'; event: AgentProgressEvent }
+  | { kind: 'event'; event: Exclude<AgentProgressEvent, { kind: 'say' }> }
   | { kind: 'media'; mediaKind: 'image' | 'audio' | 'video'; paths: string[]; dir: string; total: number; label: string }
   | { kind: 'step'; step: StepRecord }
   | { kind: 'report'; text: string }
@@ -163,10 +170,10 @@ function hostOf(url: string): string {
 }
 
 interface Props {
-  onExecute: (command: string, onProgress: (event: AgentProgressEvent) => void, signal?: AbortSignal, opts?: { forceImage?: boolean }) => Promise<ActionResult>;
+  onExecute: (command: string, onProgress: (event: AgentProgressEvent) => void, signal?: AbortSignal, opts?: { forceImage?: boolean; spoken?: boolean; heard?: boolean }) => Promise<ActionResult>;
   /** isError: a resposta é um ERRO (IA fora, chave inválida…) — vira aviso vermelho COM dica,
    *  não uma bolha de resposta normal (antes o erro se disfarçava de resposta da IA). */
-  onSendChat: (message: string, docText?: string, streamId?: string, skipPageContext?: boolean) => Promise<{ reply: string; suggestedCommand?: string; isError?: boolean }>;
+  onSendChat: (message: string, docText?: string, streamId?: string, skipPageContext?: boolean, spoken?: boolean) => Promise<{ reply: string; suggestedCommand?: string; isError?: boolean }>;
   /** isError: a pesquisa falhou (buscador pediu captcha, IA fora…) — vira aviso vermelho
    *  COM dica, e não uma "resposta" que disfarça a falha. */
   onResearch: (query: string) => Promise<{ answer: string; sources: Array<{ title: string; url: string; site?: string }>; isError?: boolean }>;
@@ -174,6 +181,12 @@ interface Props {
   onClassify?: (msg: string) => Promise<'action' | 'page' | 'web' | 'chat' | null>;
   onFetchHeadlines?: (query: string) => Promise<string[]>;
   onOpenUrl: (url: string) => void;
+  /** Pedido de criar, mudar ou abrir uma criação (jogo, site): quem cuida é o App. null = não é isso. */
+  onMake?: (message: string, heard?: boolean) => Promise<{ tabId: string; reply: string } | null>;
+  /** Por aqui o App fala na conversa de uma aba quando a criação termina. */
+  making?: boolean;   // há uma criação em andamento: a voz descansa
+  onTalking?: (on: boolean) => void;   // a pessoa tocou na bolinha no meio da construção
+  makerSayRef?: React.MutableRefObject<((tabId: string, text: string, isError?: boolean) => void) | null>;
   onGoogleLogin?: () => void;
   googleLoggedIn?: boolean;
   isStartupTab?: boolean;   // só a aba inicial mostra as boas-vindas do painel
@@ -185,14 +198,12 @@ interface Props {
   onAgentStepsChange?: (n: number) => void;
   agentTimeLimitMin?: number;   // trava de tempo por tarefa em minutos (0 = desligada)
   onAgentTimeLimitChange?: (n: number) => void;
-  onToggleAgentDrive?: () => void;   // liga/desliga a ajuda de script (só faz efeito no modo local)
   /** Mensagem mandada com a tarefa rodando: a IA para de pensar, lê e decide (true = aceita). */
   onInterject?: (msg: string) => boolean;
   /** Mensagens que chegaram com a tarefa já terminando (a IA não leu) — esvazia a fila. */
   takeUnreadInterjections?: () => string[];
   /** Gera 2–3 perguntas curtas SOBRE a página aberta (painel vazio). Stateless, não entra na conversa. */
   onSuggestQuestions?: () => Promise<string[]>;
-  agentDrive?: boolean;   // modo "Deixar a IA dirigir": tudo vira tarefa do agente, sem atalhos
   panelOpen?: boolean;   // painel visível? fechado é só display:none (segue montado) → pausa o que é enfeite
   onClose: () => void;
   activeTabId: string;
@@ -208,7 +219,7 @@ interface Props {
 }
 
 
-export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onClassify, onOpenUrl, onGoogleLogin, googleLoggedIn, isStartupTab, pageOpen, activeTabTitle, activeTabUrl, activeIncognito, agentMaxSteps, onAgentStepsChange, agentTimeLimitMin, onAgentTimeLimitChange, onToggleAgentDrive, onInterject, takeUnreadInterjections, onSuggestQuestions, agentDrive, panelOpen, onClose, activeTabId, tabIds, aiSettings, onSettingsChange, sessionCost, localSettings, onLocalSettingsChange, onSwitchToCloud }: Props) {
+export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onClassify, onOpenUrl, onMake, making, onTalking, makerSayRef, onGoogleLogin, googleLoggedIn, isStartupTab, pageOpen, activeTabTitle, activeTabUrl, activeIncognito, agentMaxSteps, onAgentStepsChange, agentTimeLimitMin, onAgentTimeLimitChange, onInterject, takeUnreadInterjections, onSuggestQuestions, panelOpen, onClose, activeTabId, tabIds, aiSettings, onSettingsChange, sessionCost, localSettings, onLocalSettingsChange, onSwitchToCloud }: Props) {
   const [input, setInput] = useState('');
   // ── CHIP "LENDO ESTA PÁGINA" ────────────────────────────────────────────────────
   // A IA SEMPRE recebeu o conteúdo da aba aberta, mas isso era INVISÍVEL: quem usa não
@@ -303,6 +314,37 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     const ok = speak(text, () => setSpeakingId(cur => (cur === id ? null : cur)));
     setSpeakingId(ok ? id : null);
   };
+  // ── Conversa por voz: fala → texto → a mesma caixa de sempre → resposta falada. ──
+  const [voiceMood, setVoiceMood] = useState<VoiceMood>('off');
+  // Com a voz ligada, o painel vira só a esfera. "Ver conversa" volta ao chat até religar a voz.
+  const [voiceChatView, setVoiceChatView] = useState(false);
+  useEffect(() => { if (voiceMood === 'off') setVoiceChatView(false); }, [voiceMood === 'off']);
+  const [voiceSetup, setVoiceSetup] = useState<VoiceSetup | null>(null);   // a voz está neste computador? falta baixar?
+  const [inviteAsked, setInviteAsked] = useState(false);   // a pessoa pediu pelo botão, ou acabou de baixar
+  const voiceRef = useRef<VoiceChat | null>(null);
+  const heardRef = useRef<(text: string) => void>(() => {});
+  const heardWaitRef = useRef('');
+  const heardNowRef = useRef(false);   // este pedido veio do microfone (com a voz ligada também dá pra digitar)
+  useEffect(() => {
+    let alive = true;
+    const eapi = (window as any).electronAPI;
+    let had: VoiceSetup | null = null;
+    const learn = (s: VoiceSetup | null) => {
+      if (!alive || !s) return;
+      if (had && !had.installed && s.installed) { setInviteAsked(true); playBlop(); }   // acabou de chegar
+      had = s; setVoiceSetup(s);
+    };
+    void eapi?.voiceSetup?.().then(learn).catch(() => {});
+    const offSetup = eapi?.onVoiceEvent?.((e: any) => { if (e?.kind === 'setup') learn(e.setup); });
+    const v = new VoiceChat(txt => heardRef.current(txt), m => setVoiceMood(m), err => push({ kind: 'error', text: `Voice: ${err}` }));
+    voiceRef.current = v;
+    return () => { alive = false; offSetup?.(); if (v.mood !== 'off') v.stop(); };
+  }, []);
+  useEffect(() => { voiceRef.current?.building(!!making); }, [making, voiceMood === 'off' || voiceMood === 'loading']);
+  const talking = !!making && (voiceMood === 'listening' || voiceMood === 'hearing');
+  useEffect(() => { onTalking?.(talking); }, [talking]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const voiceOn = () => { const m = voiceRef.current?.mood; return !!m && m !== 'off' && m !== 'loading'; };
+  const voiceSay = (text: string) => { if (voiceOn()) voiceRef.current?.say(text); };
   // Menu "+" do compositor (Anexar / Gerar imagem), estilo Claude. Fecha ao clicar fora.
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const plusWrapRef = useRef<HTMLDivElement>(null);
@@ -534,28 +576,19 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   const stickToBottomRef = useRef(true);
   const idRef = useRef(0);
 
-  const push = (item: FeedData) => {
-    const tabId = convoTabRef.current;
+  const push = (item: FeedData, tabId = convoTabRef.current) => {
     setFeedsByTab(prevMap => {
       const prev = prevMap[tabId] ?? [];
       let next = [...prev, { ...item, id: ++idRef.current }];
       if (next.length > FEED_CAP) next = next.slice(-FEED_CAP);
-      // Cap image memory in long recording sessions: keep thumbnails only on the
-      // most recent ~40 step cards; older ones drop the heavy dataURL (text stays).
-      if (item.kind === 'step') {
-        let kept = 0;
-        for (let i = next.length - 1; i >= 0; i--) {
-          const it = next[i];
-          if (it.kind === 'step' && it.step.screenshot) {
-            if (kept >= 40) { next[i] = { ...it, step: { ...it.step, screenshot: undefined } }; }
-            else kept++;
-          }
-        }
-      }
       return { ...prevMap, [tabId]: next };
     });
   };
 
+  if (makerSayRef) makerSayRef.current = (tabId, text, isError) => {
+    push(isError ? { kind: 'error', text } : { kind: 'chat-assistant', text }, tabId);
+    voiceSay(text);
+  };
   const removeFeedItem = (id: number) => setFeedsByTab(prevMap => {
     let changed = false;
     const next: Record<string, FeedItem[]> = {};
@@ -629,14 +662,27 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     stickToBottomRef.current = true;
     if (!opts?.skipPush) push({ kind: 'task', text: cmd });
     try {
+      voiceRef.current?.waiting(true);
+      let toldLive = false;   // a resposta já saiu falada, frase a frase
+      let toldAt = 0;   // conversa por voz: conta o que está fazendo, sem virar locutor
       const result = await onExecute(cmd, event => {
-        if (event.kind === 'step') {
+        if (event.kind === 'thought' && event.acting && voiceOn() && Date.now() - toldAt > 9000) {
+          const line = spokenThought(event.message.replace(/^\[\d+\]\s*/, ''));
+          if (line) { toldAt = Date.now(); voiceSay(line); voiceRef.current?.waiting(true); }
+        }
+        if (event.kind === 'say') {
+          if (!toldLive) voiceRef.current?.waiting(false);
+          toldLive = true;
+          voiceSay(event.text);
+        } else if (event.kind === 'step') {
           push({ kind: 'step', step: event.step });
           if (event.step.success && /^(click|fill|drag|double_click|right_click)/.test(event.step.actionLabel)) workedRef.current = { tab: activeTabId, title: titleRef.current, at: Date.now() };
         } else if (event.kind === 'manual_help') {
           manualContinueRef.current = event.onContinue;
           setManualHelp({ message: event.message, instruction: event.instruction });
           push({ kind: 'help', message: event.message, instruction: event.instruction });
+          voiceRef.current?.waiting(false);   // agora quem espera é ele
+          voiceSay(event.instruction || event.message);
         } else if (event.kind === 'plan_preview') {
           planCbRef.current = { approve: event.onApprove, edit: event.onEdit, cancel: event.onCancel, hold: event.onHold };
           setPlanPreview({ goal: event.goal, steps: event.steps });
@@ -648,6 +694,8 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
           confirmActionsRef.current = { onConfirm: event.onConfirm, onCancel: event.onCancel };
           setPendingConfirm({ message: event.message });
           push({ kind: 'confirm', message: event.message });
+          voiceRef.current?.waiting(false);
+          voiceSay(event.message);   // confirmar é só com clique: voz pode ser de outra pessoa
         } else if (event.kind === 'result') {
           // skip — step cards already carry action+result (avoids duplicate noise)
         } else if (event.kind === 'media') {
@@ -655,17 +703,22 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
         } else {
           push({ kind: 'event', event });
         }
-      }, abortController.signal, opts);
+      }, abortController.signal, { ...opts, spoken: voiceOn(), heard: heardNowRef.current });
+      voiceRef.current?.waiting(false);
       if (result.error) {
         push({ kind: 'error', text: result.error });
+        voiceSay(spokenDone(result.error, 'en') ? result.error : '⚠️ Voice problem');   // o erro técnico fica só escrito
       } else if ((result.done as any)?.reason) {
-        push({ kind: 'report', text: (result.done as any).reason });
+        const said = (result.done as any).reason;
+        push(result.sources?.length ? { kind: 'chat-assistant', text: said, sources: result.sources } : { kind: 'report', text: said });
+        if (!toldLive) voiceSay(said);
         // Só toca o sino de "pronto" em SUCESSO. Tarefa cancelada/falha mostra o
         // texto, mas sem o chime/notificação de "✅ Bah" (que dava falsa sensação de êxito).
-        if ((result.done as any).success !== false) notifyDone((result.done as any).reason);
+        // Conversando por voz ele já DISSE que terminou: sem sino nem aviso por cima.
+        if ((result.done as any).success !== false && !voiceOn()) notifyDone((result.done as any).reason);
       } else if (result.thought) {
         push({ kind: 'report', text: result.thought.split('\n').slice(-3).join('\n') });
-        notifyDone(result.thought);
+        if (!voiceOn()) notifyDone(result.thought);
       }
       // Só limpa se a caixa ainda tem o pedido: o que a pessoa começou a digitar durante a
       // tarefa (a caixa fica livre) não some quando ela termina.
@@ -675,6 +728,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
       // pelo botão Parar, que é intencional e já tem o próprio fluxo).
       if (!abortController.signal.aborted) push({ kind: 'error', text: String(e?.message ?? e) });
     } finally {
+      voiceRef.current?.waiting(false);
       busyRef.current = false;
       abortRef.current = null;
       setLoading(false);
@@ -727,16 +781,17 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
       const cancelled = new Promise<never>((_, rej) => {
         chatCancelRef.current = () => rej(new Error('CHAT_CANCELLED'));
       });
-      const { reply, suggestedCommand, isError } = await Promise.race([onSendChat(msg, docText, sid, !pageShared), cancelled]);
+      const { reply, suggestedCommand, isError } = await Promise.race([onSendChat(msg, docText, sid, !pageShared, voiceOn()), cancelled]);
       // Erro (IA fora, chave inválida…) NÃO é resposta: vira aviso vermelho COM dica
       // acionável. Antes se disfarçava de bolha normal da IA e a pessoa ficava sem saída.
-      if (isError) { push({ kind: 'error', text: reply.replace(/^Error:\s*/i, '') }); return; }
+      if (isError) { voiceSay('⚠️ Voice problem'); push({ kind: 'error', text: reply.replace(/^Error:\s*/i, '') }); return; }
       pendingSuggestionRef.current = suggestedCommand ?? null;
       // Modo IA Local travado (Ollama off): oferece a saída de 1 clique pra nuvem grátis.
       const localFailed = /Local AI failed/i.test(reply);
       // Modelo de raciocínio: pensamento vira o chip 💭 (com duração); resposta fica limpa.
       const { clean, thinking } = splitThink(reply);
       const text = clean || thinking || reply;   // resposta vazia (só pensou) → mostra o que houver
+      voiceSay(clean);
       push({ kind: 'chat-assistant', text, suggestedCommand, localFailed,
              thinking: clean ? thinking : undefined,
              thinkSecs: (clean && thinking && thinkSecsRef.current) ? thinkSecsRef.current : undefined });
@@ -775,6 +830,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
       pendingSuggestionRef.current = null;
       // Modelo de raciocínio local na síntese: pensamento não vaza na resposta da pesquisa.
       const { clean, thinking } = splitThink(answer);
+      voiceSay(clean);
       push({ kind: 'chat-assistant', text: clean || thinking || answer, sources, thinking: clean ? thinking : undefined });
     } catch (e: any) {
       if (String(e?.message) === 'CHAT_CANCELLED') push({ kind: 'event', event: { kind: 'status', message: '⏹ ' + t('composer.stopped') } });
@@ -797,9 +853,21 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   const chatCancelRef = useRef<(() => void) | null>(null);
   const routeCommand = async (msg: string) => {
     busyRef.current = true;   // cobre a janela do classify; o run* despachado assume e limpa
-    // Modo "Deixar a IA dirigir": TUDO vira tarefa do agente — sem atalhos, sem classificador,
-    // sem desvio pra chat/pesquisa. A IA observa a página e decide cada passo (estilo Comet).
-    if (agentDrive) { pendingSuggestionRef.current = null; runAgent(msg); return; }
+    // "Faz um jogo": a IA conectada escreve a página numa aba. Não ocupa a conversa: dá para usar as outras.
+    const made = await onMake?.(msg, heardNowRef.current).catch(() => null);
+    if (made) {
+      pendingSuggestionRef.current = null;
+      stickToBottomRef.current = true;
+      push({ kind: 'chat-user', text: msg }, made.tabId);
+      push({ kind: 'chat-assistant', text: made.reply }, made.tabId);
+      voiceSay(made.reply);
+      voiceRef.current?.release();   // já ouviu: a construção segue, e a voz volta a descansar
+      busyRef.current = false;
+      return;
+    }
+    // Na nuvem TUDO vira tarefa do agente — sem atalhos, sem classificador: a IA observa a página e
+    // decide cada passo. Os atalhos daqui para baixo são do modelo local, que com eles acerta mais e responde antes.
+    if (!localSettings.enabled) { pendingSuggestionRef.current = null; runAgent(msg); return; }
     // "repete" / "repete 100 vezes" / "a cada 5 min" é ORDEM de replay de macro (0 token),
     // nunca conversa. Vai direto pro agente, que é onde o replay determinístico vive. Sem
     // isto o classificador mandava pra chat e a IA respondia repetindo o TEXTO ("1. repete
@@ -809,7 +877,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     // "crie uma playlist com duas músicas"): sabemos a AÇÃO mas falta o ASSUNTO. Em vez de
     // mandar pra IA (que pode estar fora e devolve erro técnico inútil), ENSINA a pedir
     // direito — instantâneo, 0 token, e o resultado sai melhor.
-    const vagueKind = vagueRequestKind(msg);
+    const vagueKind = voiceOn() ? null : vagueRequestKind(msg);   // por voz a IA mesma pergunta o que falta
     if (vagueKind) {
       pendingSuggestionRef.current = null;
       convoTabRef.current = activeTabId;
@@ -841,6 +909,9 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     const worked = workedRef.current;
     const workedHere = !!worked && worked.tab === activeTabId && worked.title === activeTabTitle && Date.now() - worked.at < 10 * 60_000;
     if (pageOpen && asksToMakeHere(msg, workedHere)) { pendingSuggestionRef.current = null; runAgent(msg); return; }
+    // CONVERSA POR VOZ: um cérebro só. Papo, busca e agente têm memórias separadas, e "e onde ele nasceu?"
+    // chegava sem contexto. O agente lembra do que foi dito e decide se responde na hora ou navega.
+    if (voiceOn()) { pendingSuggestionRef.current = null; runAgent(msg); return; }
     // 2) Passou pelas ações instantâneas → agora vem a classificação (IA, COM espera) ou o
     //    fallback. Sobe a mensagem do usuário AGORA, antes do await, pra ela aparecer NA HORA
     //    (sem "engasgar" esperando a classificação). As rotas abaixo NÃO re-empurram (skipPush).
@@ -1050,15 +1121,39 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     try { stopSpeaking(); } catch {}
   }, []);
 
-  const handleSubmit = () => {
-    const msg = input.trim();
+  // O que a pessoa FALOU entra pelo mesmo caminho do que ela digita (inclusive no meio da tarefa).
+  heardRef.current = (text: string) => {
+    // Pergunta de segurança na tela: "não" pode ser falado; "sim" só com clique (a voz pode ser de outra pessoa).
+    if (pendingConfirm) { if (isSpokenNo(text)) handleConfirmRisky(false); else voiceSay('⚠️ Safety pause'); return; }
+    if (chatLoading) { heardWaitRef.current = text; return; }   // a caixa está travada: vai assim que destravar
+    // Responde no idioma em que a pessoa FALOU, não no da tela.
+    (window as any).electronAPI?.setUILanguage?.(voiceRef.current?.lang, true);
+    // É ordem? Avisa já, antes de a IA pensar. Pergunta e papo não precisam de "já vou".
+    if (loading) voiceRef.current?.gotIt();
+    else if (soundsLikeOrder(text)) voiceRef.current?.ack();
+    handleSubmit(text);
+  };
+  useEffect(() => {
+    if (chatLoading || !heardWaitRef.current) return;
+    const text = heardWaitRef.current; heardWaitRef.current = '';
+    if (voiceOn()) heardRef.current(text);
+  }, [chatLoading]);
+  // Acabou a vez (nada rodando, nada sendo falado): devolve o som das abas silenciadas.
+  useEffect(() => {
+    if (voiceMood === 'listening' && !loading && !chatLoading) { const id = setTimeout(() => voiceRef.current?.release(), 6000); return () => clearTimeout(id); }
+  }, [voiceMood, loading, chatLoading]);
+
+  const handleSubmit = (spokenText?: string) => {
+    const msg = (spokenText ?? input).trim();
     if (!msg) return;
+    heardNowRef.current = spokenText !== undefined;
+    if (spokenText === undefined) (window as any).electronAPI?.setUILanguage?.(getLang(), true);
     // Tarefa do agente rodando e a pessoa mudou de ideia: a mensagem vai PRA tarefa (a IA
     // para o que está pensando, lê e decide — ajustar, mudar de rumo ou encerrar). Se a
     // tarefa estava parada em "Preciso de você", a resposta da pessoa conta como continuar.
     if (loading && !chatLoading && onInterject) {
       if (manualContinueRef.current) handleContinueAfterManualHelp();
-      if (onInterject(msg)) { push({ kind: 'chat-user', text: msg }); setInput(''); }
+      if (onInterject(msg)) { push({ kind: 'chat-user', text: msg }); if (spokenText === undefined) setInput(''); }
       return;
     }
     // busyRef é a trava SÍNCRONA (state demora um render); cobre duplo-Enter e a
@@ -1831,6 +1926,31 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
           </div>
         </div>
       )}
+      {voiceMood !== 'off' && (() => {
+        const mood = voiceMood === 'listening' && (loading || chatLoading) ? 'thinking' as const : voiceMood;
+        const level = () => voiceRef.current?.level() ?? 0, tap = () => voiceRef.current?.tap();
+        const spectrum = (bands: Float32Array) => { voiceRef.current?.spectrum(bands); };
+        // O que precisa do olho ou do clique da pessoa (autorizar, plano, ajuda, erro) traz o chat de volta sozinho.
+        const needsEyes = !!pendingConfirm || !!planPreview || !!manualHelp || showSettings || feed[feed.length - 1]?.kind === 'error';
+        if (!voiceChatView && !needsEyes) return (
+          <VoiceStage mood={mood} level={level} spectrum={spectrum} onTap={tap} onStop={loading || chatLoading ? handleStop : undefined}
+            onChat={() => setVoiceChatView(true)} onOff={() => voiceRef.current?.stop()} />
+        );
+        return (
+          <div className="voice-inline">
+            <VoiceOrb mood={mood} level={level} spectrum={spectrum} label={t(`orb.${mood}`)} onClick={tap} />
+            {voiceChatView && <button type="button" className="voice-inline-big" onClick={() => setVoiceChatView(false)} title={t('stage.open')} aria-label={t('stage.open')}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>
+            </button>}
+          </div>
+        );
+      })()}
+      {voiceMood === 'off' && voiceSetup?.supported && !showSettings && !pendingConfirm && !planPreview && !manualHelp
+        && (inviteAsked || voiceSetup.job || (!voiceSetup.installed && !voiceSetup.hidden && feed.length === 0)) && (
+        <VoiceInvite setup={voiceSetup} small={feed.length > 0}
+          onTalk={() => { setInviteAsked(false); voiceRef.current?.tap(); }}
+          onClose={() => { setInviteAsked(false); if (!voiceSetup.installed) void (window as any).electronAPI?.voiceHide?.(true); }} />
+      )}
       <div className="composer">
         {attachedDoc && (
           <div className="composer-attach">
@@ -1955,29 +2075,6 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
               )}
             </div>
           )}
-          {/* AJUDA DE SCRIPT (atalhos determinísticos). Só no modo LOCAL: na nuvem a IA sempre
-              decide e o controle seria inerte. Nasce DESLIGADA — os atalhos chegavam a picar a
-              frase do usuário; quem quiser a velocidade deles (útil com modelo fraco) liga aqui. */}
-          {localSettings.enabled && onToggleAgentDrive && (
-            <button
-              type="button"
-              className={`composer-limit composer-shortcuts${!agentDrive ? ' on' : ''}`}
-              onClick={() => onToggleAgentDrive()}
-              title={agentDrive ? t('bar.shortcutsOffTitle') : t('bar.shortcutsOnTitle')}
-              aria-label={t('bar.shortcuts')}
-              aria-pressed={!agentDrive}
-              style={{ marginLeft: 6 }}
-            >
-              {/* RAIO, não faísca: a faísca (✦) é o símbolo universal de IA e fazia todo mundo
-                  ler este botão como "a IA" — quando ele liga/desliga ATALHOS de script, que
-                  são código determinístico, sem IA nenhuma. O nome e o ícone mentiam juntos. */}
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M13 2L4.5 13.5H11l-1 8.5 8.5-11.5H12z" />
-              </svg>
-              <span className="composer-limit-val">{t('bar.shortcuts')}</span>
-              <span className="composer-onoff">{agentDrive ? t('bar.off') : t('bar.on')}</span>
-            </button>
-          )}
           {imageMode && (
             <button type="button" className="composer-mode-chip" onClick={() => setImageMode(false)} title={t('composer.removeAttach')}>
               {t('composer.imageMode')} <span aria-hidden="true">✕</span>
@@ -1995,6 +2092,20 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
           </button>
+          {voiceSetup?.supported && (
+            <button
+              type="button"
+              data-testid="voice-chat"
+              className={`composer-mic composer-voice ${voiceMood}`}
+              onClick={() => { if (voiceSetup.installed) { setInviteAsked(false); voiceRef.current?.tap(); } else setInviteAsked(v => !v); }}
+              disabled={voiceMood === 'loading'}
+              title={t(`voice.${voiceMood}`)}
+              aria-label={t(`voice.${voiceMood}`)}
+              aria-pressed={voiceMood !== 'off'}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><line x1="4" y1="10" x2="4" y2="14"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="3" x2="12" y2="21"/><line x1="16" y1="7" x2="16" y2="17"/><line x1="20" y1="10" x2="20" y2="14"/></svg>
+            </button>
+          )}
           {manualHelp ? (
             <button data-testid="agent-manual-continue" onClick={handleContinueAfterManualHelp} className="composer-continue" title={manualHelp.instruction}>
               {t('feed.continue')}
@@ -2003,7 +2114,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
             <>
               {/* Com a tarefa rodando e texto na caixa: Enviar (a IA lê e decide) ao lado do Parar. */}
               {loading && !chatLoading && onInterject && input.trim() && (
-                <button data-testid="agent-interject" onClick={handleSubmit} className="composer-send" title={t('composer.interject')}>
+                <button data-testid="agent-interject" onClick={() => handleSubmit()} className="composer-send" title={t('composer.interject')}>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                 </button>
               )}
@@ -2012,7 +2123,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
               </button>
             </>
           ) : (
-            <button data-testid="agent-run" onClick={handleSubmit} disabled={!input.trim() || chatLoading} className="composer-send" title={t('composer.send')}>
+            <button data-testid="agent-run" onClick={() => handleSubmit()} disabled={!input.trim() || chatLoading} className="composer-send" title={t('composer.send')}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
             </button>
           )}
@@ -2058,7 +2169,7 @@ function notifyDone(message: string) {
 function FeedRow({ item, onContinue, helpActive, onConfirmRisky, confirmActive, onRunSuggestion, onOpenUrl, onSwitchToCloud, onToggleSpeak, speakingId }: { item: FeedItem; onContinue: () => void; helpActive: boolean; onConfirmRisky: (ok: boolean) => void; confirmActive: boolean; onRunSuggestion: (cmd: string) => void; onOpenUrl: (url: string) => void; onSwitchToCloud: () => void; onToggleSpeak: (id: number, text: string) => void; speakingId: number | null }) {
   switch (item.kind) {
     case 'task':
-      return <div className="chat-msg user"><div className="msg-content">⚡ {item.text}</div></div>;
+      return <div className="chat-msg user"><div className="msg-content">{item.text}</div></div>;
     case 'chat-user':
       return <div className="chat-msg user">{item.file && <div className="chat-file">📄 {item.file}</div>}<div className="msg-content">{item.text}</div></div>;
     case 'chat-assistant':
@@ -2106,7 +2217,7 @@ function FeedRow({ item, onContinue, helpActive, onConfirmRisky, confirmActive, 
               onClick={() => onRunSuggestion(item.suggestedCommand!)}
               title={`${t('feed.runTaskTitle')}\n\n${item.suggestedCommand}`}
             >
-              ⚡ {t('feed.doThis')}: {item.suggestedCommand.length <= 48
+              {t('feed.doThis')}: {item.suggestedCommand.length <= 48
                 ? item.suggestedCommand
                 : item.suggestedCommand.slice(0, 46).trimEnd() + '…'}
             </button>
@@ -2210,7 +2321,7 @@ function StepCard({ step }: { step: StepRecord }) {
           fontSize: '10px', fontWeight: 700, color: statusColor,
           background: statusColor + '1f', border: `1px solid ${statusColor}55`,
           borderRadius: '999px', padding: '1px 8px', flex: '0 0 auto',
-        }}>{step.success ? '✓' : '✕'} {step.fromQueue ? `⚡${step.step}` : step.step}</span>
+        }}>{step.success ? '✓' : '✕'} {step.step}</span>
         <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontFamily: 'monospace', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {step.actionLabel}
         </span>
@@ -2229,13 +2340,6 @@ function StepCard({ step }: { step: StepRecord }) {
         <div style={{ fontSize: '10.5px', marginTop: '4px', color: evalKind === 'ok' ? '#86efac' : evalKind === 'fail' ? '#fca5a5' : 'var(--text-muted)' }}>
           {evalKind === 'ok' ? '✅' : evalKind === 'fail' ? '❌' : '❓'} {step.evaluation}
         </div>
-      )}
-
-      {/* Screenshot always visible — the live "replay" the feed is about */}
-      {step.screenshot && (
-        <img src={step.screenshot} alt={`step ${step.step}`}
-          style={{ width: '100%', borderRadius: '6px', border: '1px solid var(--border)', marginTop: '6px', cursor: 'pointer' }}
-          onClick={() => setOpen(o => !o)} />
       )}
 
       {open && (
@@ -2258,7 +2362,7 @@ function StepCard({ step }: { step: StepRecord }) {
   );
 }
 
-function ProgressLine({ event }: { event: AgentProgressEvent }) {
+function ProgressLine({ event }: { event: Exclude<AgentProgressEvent, { kind: 'say' }> }) {
   if (event.kind === 'step') return null;
   if (event.kind === 'manual_help') return null;
   // rendered as its own card above the composer, not as a feed row

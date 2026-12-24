@@ -11,6 +11,7 @@ export type BrowserAction =
   | { type: 'download'; url: string; filename?: string }
   | { type: 'download_video'; url?: string; query?: string; audio_only?: boolean; count?: number; quality?: 'best' | 'low' }
   | { type: 'open_video_cuts'; phrase: string; count?: number }
+  | { type: 'open_download'; which?: string; folder?: boolean }
   | { type: 'open_video'; query: string }
   | { type: 'open_videos'; query: string; count?: number }
   | { type: 'create_playlist'; songs: string[]; name?: string; private?: boolean }
@@ -20,6 +21,7 @@ export type BrowserAction =
   | { type: 'google_news'; query: string }
   | { type: 'ask_ai'; question: string }
   | { type: 'find_file'; query: string; filetype?: string }
+  | { type: 'web_search'; query: string; url?: string }   // lê a web sem mexer na tela (url = lê esta página)
   | { type: 'read_aloud'; text?: string }
   | { type: 'report'; summary: string }
   | { type: 'switch_tab'; tab: number }
@@ -91,6 +93,7 @@ export function formatAction(action: BrowserAction): string {
     case 'harvest_images': return `harvest_images("${shorten(action.query, 50)}", ${action.count || 10}${action.min_width ? `, min ${action.min_width}px` : ''})`;
     case 'download': return `download("${shorten(action.url, 80)}")`;
     case 'download_video': return `download_video(${action.count && action.count > 1 ? `${action.count}x, ` : ''}${action.audio_only ? 'audio, ' : ''}${action.quality === 'best' ? 'best quality, ' : ''}${action.query ? `search: "${shorten(action.query, 50)}"` : action.url ? shorten(action.url, 70) : 'current tab'})`;
+    case 'open_download': return `open_download(${action.which ? `"${shorten(action.which, 60)}"` : 'latest'}${action.folder ? ', folder' : ''})`;
     case 'open_video_cuts': return `open_video_cuts("${shorten(action.phrase, 50)}"${action.count ? `, ${action.count}` : ''})`;
     case 'open_video': return `open_video("${shorten(action.query, 50)}")`;
     case 'open_videos': return `open_videos("${shorten(action.query, 50)}"${action.count ? `, ${action.count} tabs` : ''})`;
@@ -101,6 +104,7 @@ export function formatAction(action: BrowserAction): string {
     case 'google_news': return `google_news("${shorten(action.query, 50)}")`;
     case 'generate_image': return `generate_image("${shorten(action.prompt, 50)}"${action.count && action.count > 1 ? `, ${action.count}` : ''})`;
     case 'ask_ai': return `ask_ai("${shorten(action.question, 80)}")`;
+    case 'web_search': return `web_search("${shorten(action.query || action.url || '', 60)}")`;
     case 'find_file': return `find_file("${shorten(action.query, 50)}", ${action.filetype || 'pdf'})`;
     case 'read_aloud': return `read_aloud(${action.text ? `"${shorten(action.text, 40)}"` : 'current page'})`;
     case 'report': return `report("${shorten(action.summary, 120)}")`;

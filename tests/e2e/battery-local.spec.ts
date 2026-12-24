@@ -10,7 +10,6 @@ import fs from 'fs';
 //
 // Rodar:  E2E_BATTERY=1 npx playwright test battery-local
 // Opções: E2E_BATTERY_MODEL=gpt-oss:20b   (padrão)
-//         E2E_BATTERY_MODE=drive|normal   (padrão drive = IA pura, sem atalhos)
 //         E2E_BATTERY_LIMIT=3             (só os N primeiros — spot-check rápido)
 //         E2E_BATTERY_TIMEOUT=240         (segundos por tarefa)
 //
@@ -51,7 +50,6 @@ test('battery: diagnostic run against the local model', async () => {
   test.skip(process.env.E2E_BATTERY !== '1', 'Set E2E_BATTERY=1 to run (slow: real local AI).');
 
   const MODEL = process.env.E2E_BATTERY_MODEL || 'gpt-oss:20b';
-  const MODE = (process.env.E2E_BATTERY_MODE || 'drive') as 'drive' | 'normal';
   const PER_TASK_MS = Number(process.env.E2E_BATTERY_TIMEOUT || 240) * 1000;
   const list = process.env.E2E_BATTERY_LIMIT ? BATTERY.slice(0, Number(process.env.E2E_BATTERY_LIMIT)) : BATTERY;
   test.setTimeout(list.length * (PER_TASK_MS + 20_000) + 120_000);
@@ -72,19 +70,18 @@ test('battery: diagnostic run against the local model', async () => {
 
   const results: Array<{ cat: string; text: string; ms: number; finished: boolean }> = [];
   try {
-    // Semeia o estado: modo local (Ollama+modelo), coletor de dataset ON, modo de rota.
-    await page.evaluate(({ model, mode }) => {
+    // Semeia o estado: modo local (Ollama+modelo), coletor de dataset ON.
+    await page.evaluate((model) => {
       localStorage.setItem('localSettings', JSON.stringify({ enabled: true, provider: 'ollama', baseUrl: 'http://127.0.0.1:11434', model }));
       localStorage.setItem('datasetCollect', 'on');
-      localStorage.setItem('agentDrive', mode === 'drive' ? '1' : '0');
-    }, { model: MODEL, mode: MODE });
+    }, MODEL);
     await page.reload();
     await page.waitForLoadState('domcontentloaded');
 
     const input = page.locator('[data-testid="agent-command-input"]');
     await expect(input).toBeVisible({ timeout: 20_000 });
 
-    console.log(`\n===== BATERIA (${list.length} tarefas · modelo ${MODEL} · modo ${MODE}) =====\n`);
+    console.log(`\n===== BATERIA (${list.length} tarefas · modelo ${MODEL}) =====\n`);
     for (const [i, cmd] of list.entries()) {
       await expect(input).toBeEnabled({ timeout: 60_000 });
       await input.fill(cmd.text);

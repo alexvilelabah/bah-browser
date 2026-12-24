@@ -12,11 +12,17 @@ import fs from 'fs';
 import { isInsideAllowedRoot } from './validate';
 import { MultiDownload, probeDownload, partPathFor, DEFAULT_ENGINE_CONFIG, MAX_CONNECTIONS, type EngineConfig } from './multi-download';
 import { downloadRoots, getDownloadDir, setDownloadDir } from './download-dir';
+import { incognitoSession } from './incognito-session';
+import { opensDirectly } from '../shared/recent-files';
+import { isProgramDownload } from '../shared/program-files';
+import { markFromInternet } from './download-mark';
 
 interface Deps {
   getMainWindow: () => Electron.BrowserWindow | null;
   uniqueDownloadPath: (base: string) => string;
-  blockedExtensions: RegExp;
+  agentBusy: () => boolean;
+  /** Pergunta "baixar este programa?" na janela do Bah. */
+  askProgram: (filename: string, url: string) => Promise<boolean>;
 }
 
 interface Tracked {
@@ -97,6 +103,7 @@ export function setupDownloadManager(deps: Deps) {
   });
 
   const send = (payload: any) => {
+    if (payload.id && originOf.get(payload.id) === incognitoSession()) payload.private = true;   // aba anônima: a IA de fora não fica sabendo
     try { deps.getMainWindow()?.webContents.send('agent:download-event', payload); } catch {}
   };
   // Quantos estão DE FATO baixando: nem os segurados pela fila, nem os pausados
@@ -123,6 +130,8 @@ export function setupDownloadManager(deps: Deps) {
   // ── Motor de várias conexões ──
   // Downloads devolvidos pelo motor reaparecem no Chromium com o MESMO id (mesma linha).
   const reuseIds = new Map<string, string>();
+  // Programas que a pessoa já autorizou: a próxima passagem por aqui não pergunta de novo.
+  const approved = new Set<string>();
   // De qual sessão veio cada download (sobrevive ao fim dele): o "tentar de novo" volta pela
   // MESMA sessão — o de aba anônima pela anônima, nunca com os cookies do perfil normal.
   const originOf = new Map<string, Electron.Session>();
@@ -159,6 +168,7 @@ export function setupDownloadManager(deps: Deps) {
         try { fs.unlinkSync(partPathFor(job.dl.target)); } catch {}
         try { back.downloadURL(job.url); return; } catch {}
       }
+      if (st === 'completed') markFromInternet(job.dl.target);
       engineEmit(job);
       if (st !== 'paused') engineJobs.delete(job.id);
     }).catch(() => {});
@@ -220,10 +230,17 @@ export function setupDownloadManager(deps: Deps) {
     sess.on('will-download', (event, item, wc) => {
       const filename = item.getFilename() || 'download.bin';
       const url = item.getURL();
-      if (deps.blockedExtensions.test(filename) || deps.blockedExtensions.test(url)) {
+      // Programa: a pessoa clicou → baixa direto, a decisão é dela. A IA está agindo, ou a página
+      // começou sozinha sem clique → pergunta antes.
+      const ok = [url, ...item.getURLChain()].filter(u => approved.delete(u)).length > 0 || reuseIds.has(url);
+      if (!ok && isProgramDownload(filename, url) && (deps.agentBusy() || !item.hasUserGesture())) {
         event.preventDefault();
-        console.warn(`[Download] BLOCKED executable: ${filename}`);
-        send({ state: 'blocked', filename, reason: 'executable/script blocked' });
+        send({ state: 'asking', filename });
+        deps.askProgram(filename, url).then(yes => {
+          if (!yes) return;
+          approved.add(url);
+          if (wc && !wc.isDestroyed()) wc.downloadURL(url); else sess.downloadURL(url);
+        }).catch(() => {});
         return;
       }
       const target = deps.uniqueDownloadPath(filename);
@@ -278,6 +295,7 @@ export function setupDownloadManager(deps: Deps) {
       item.once('done', (_e, state) => {
         if (t.handedOff) return;   // cancelado de propósito: o motor de várias conexões assumiu
         reg.delete(id);
+        if (state === 'completed') markFromInternet(target);
         console.log(`[Download] ${state}: ${target}`);
         send({
           id,
@@ -376,6 +394,7 @@ export function setupDownloadManager(deps: Deps) {
   ipcMain.handle('download:retry', (_e, id: string, url?: string) => {
     const u = url || reg.get(id)?.url;
     if (!u) return { ok: false };
+    approved.add(u);   // clicou em "tentar de novo"
     try {
       const via = originOf.get(id) || sessions[0];
       if (via) via.downloadURL(u);
@@ -395,6 +414,18 @@ export function setupDownloadManager(deps: Deps) {
     return { ok: true };
   });
 
+  // "Abre a foto": a IA pede, o main confere de novo. Mídia e documento abrem direto; o resto
+  // (programa, script, página) só com `confirmed`, que vem do CLIQUE da pessoa no cartão.
+  ipcMain.handle('download:open-for-ai', async (_e, p: string, opts?: { folder?: boolean; confirmed?: boolean }) => {
+    const roots = [...downloadRoots(), app.getPath('userData'), os.tmpdir()];
+    if (!isInsideAllowedRoot(p, roots)) return { ok: false, error: 'Path outside the allowed folders.' };
+    try { if (!fs.existsSync(p)) return { ok: false, error: 'The file is no longer there (moved or deleted).' }; } catch { return { ok: false, error: 'Could not read the file.' }; }
+    if (opts?.folder) { shell.showItemInFolder(p); return { ok: true }; }
+    if (!opensDirectly(p) && opts?.confirmed !== true) return { ok: false, error: 'This type of file needs the user\'s click.' };
+    const err = await shell.openPath(p);
+    return err ? { ok: false, error: err } : { ok: true };
+  });
+
   // Fechando o Bah no meio: os parciais (.bahpart) não têm como continuar depois — some com eles.
   app.on('before-quit', () => {
     for (const job of engineJobs.values()) {
@@ -402,5 +433,7 @@ export function setupDownloadManager(deps: Deps) {
     }
   });
 
-  return { attach };
+  return {
+    /** Baixa um programa que a pessoa acabou de autorizar. */
+    downloadApproved(sess: Electron.Session, url: string) { approved.add(url); sess.downloadURL(url); }, attach };
 }

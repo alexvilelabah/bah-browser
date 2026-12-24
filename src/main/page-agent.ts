@@ -13,6 +13,7 @@ export type AgentAction =
   | { type: 'generate_image'; prompt: string; count?: number }
   | { type: 'download'; url: string; filename?: string }
   | { type: 'download_video'; url?: string; query?: string; audio_only?: boolean; count?: number; quality?: 'best' | 'low' }
+  | { type: 'open_download'; which?: string; folder?: boolean }
   | { type: 'open_video_cuts'; phrase: string; count?: number }
   | { type: 'open_video'; query: string }
   | { type: 'create_playlist'; songs: string[]; name?: string; private?: boolean }
@@ -22,6 +23,7 @@ export type AgentAction =
   | { type: 'google_news'; query: string }
   | { type: 'ask_ai'; question: string }
   | { type: 'find_file'; query: string; filetype?: string }
+  | { type: 'web_search'; query: string; url?: string }
   | { type: 'read_aloud'; text?: string }
   | { type: 'report'; summary: string }
   | { type: 'switch_tab'; tab: number }
@@ -71,6 +73,7 @@ const VALID_ACTIONS = new Set([
   'generate_image',
   'download',
   'download_video',
+  'open_download',
   'open_video_cuts',
   'open_video',
   'create_playlist',
@@ -80,6 +83,7 @@ const VALID_ACTIONS = new Set([
   'google_news',
   'ask_ai',
   'find_file',
+  'web_search',
   'read_aloud',
   'report',
   'switch_tab',
@@ -278,6 +282,8 @@ export class PageAgent {
         return { type: 'download', url: String(action.url ?? ''), filename: action.filename ? String(action.filename) : undefined };
       case 'download_video':
         return { type: 'download_video', url: action.url ? String(action.url) : undefined, query: action.query ? String(action.query) : undefined, audio_only: action.audio_only === true, count: action.count != null ? Number(action.count) : undefined, quality: /low|baixa|pior|ruim|480|360/i.test(String(action.quality ?? '')) ? 'low' : (/best|max|alta|hd|4k/i.test(String(action.quality ?? '')) ? 'best' : undefined) };
+      case 'open_download':
+        return { type: 'open_download', which: (action.which ?? action.filename ?? action.file ?? action.name) != null ? String(action.which ?? action.filename ?? action.file ?? action.name) : undefined, folder: action.folder === true };
       case 'open_video_cuts':
         return { type: 'open_video_cuts', phrase: String(action.phrase ?? action.query ?? ''), count: action.count != null ? Number(action.count) : undefined };
       case 'open_video':
@@ -319,6 +325,8 @@ export class PageAgent {
         return { type: 'google_news', query: String(action.query ?? action.q ?? '') };
       case 'ask_ai':
         return { type: 'ask_ai', question: String(action.question ?? action.text ?? '') };
+      case 'web_search':
+        return { type: 'web_search', query: String(action.query ?? action.text ?? action.q ?? '') };
       case 'find_file':
         return { type: 'find_file', query: String(action.query ?? action.text ?? ''), filetype: action.filetype ? String(action.filetype) : undefined };
       case 'read_aloud':
@@ -460,6 +468,7 @@ export function validateAction(a: AgentAction): string | null {
     case 'compare_prices': case 'google_news':
       return nonEmpty((a as any).query) ? null : `${a.type} needs a non-empty "query"`;
     case 'ask_ai': return nonEmpty(a.question) ? null : 'ask_ai needs a non-empty "question"';
+    case 'web_search': return nonEmpty(a.query) ? null : 'web_search needs a non-empty "query"';
     case 'find_file': return nonEmpty(a.query) ? null : 'find_file needs a non-empty "query"';
     case 'render_view':
       if (!Array.isArray(a.columns) || a.columns.length === 0) return 'render_view needs non-empty "columns"';
@@ -471,7 +480,7 @@ export function validateAction(a: AgentAction): string | null {
     // returning an invalid response" after 3 retries.
     case 'done': return null;
     case 'dialog': return null;
-    case 'extract_text': case 'extract_images': case 'read_aloud':
+    case 'extract_text': case 'extract_images': case 'read_aloud': case 'open_download':
     case 'stock_movers': case 'scroll':
       return null;
     default: return `unknown action type "${(a as any)?.type}"`;

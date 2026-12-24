@@ -10,9 +10,11 @@ interface Props {
   webviewRefs: React.MutableRefObject<Map<string, Electron.WebviewTag>>;
   onUpdateTab: (id: string, patch: Partial<Tab>) => void;
   onNewTab: (url?: string) => void;
+  /** Criação aberta nesta aba: a parte da altura que é da página (o resto é do código, MakerPanel). */
+  height?: string;
 }
 
-export default function WebViewContainer({ tabs, activeTabId, webviewRefs, onUpdateTab, onNewTab }: Props) {
+export default function WebViewContainer({ tabs, activeTabId, webviewRefs, onUpdateTab, onNewTab, height }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const boundIds = useRef<Set<string>>(new Set());
   // Keep the bound element + its listeners so we can detach when a tab closes.
@@ -101,7 +103,7 @@ export default function WebViewContainer({ tabs, activeTabId, webviewRefs, onUpd
   const mountSeqRef = useRef<Map<string, number>>(new Map());
 
   return (
-    <div className="webview-container" ref={containerRef}>
+    <div className={`webview-container${height ? ' mk-split' : ''}`} ref={containerRef} style={height ? { height } : undefined}>
       {webviewOrder(tabs, mountSeqRef.current).map(tab => (
         <webview
           key={tab.id}

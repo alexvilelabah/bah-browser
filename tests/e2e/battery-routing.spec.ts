@@ -66,7 +66,6 @@ test('routing: fresh commands, which path does each take', async () => {
     await page.evaluate((model) => {
       localStorage.setItem('localSettings', JSON.stringify({ enabled: true, provider: 'ollama', baseUrl: 'http://127.0.0.1:11434', model }));
       localStorage.setItem('datasetCollect', 'on');
-      localStorage.setItem('agentDrive', '0');   // modo NORMAL (experiência real)
     }, process.env.E2E_ROUTING_MODEL || 'gpt-oss:20b');
     await page.reload();
     await page.waitForLoadState('domcontentloaded');

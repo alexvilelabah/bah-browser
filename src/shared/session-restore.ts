@@ -2,7 +2,8 @@
 // Chrome. Sem React, sem DOM, sem electron: o renderer (renderer/session.ts) e os testes
 // (tests/unit/session-restore.test.ts) usam a MESMA conta.
 //  • O que salvar: as abas da barra (nunca as escondidas, de trabalho do agente, nem as anônimas),
-//    na ordem da barra, com endereço, nome e se é fixada — e qual é a ativa. Só http/https: about:blank, data:,
+//    na ordem da barra, com endereço, nome e se é fixada — e qual é a ativa. Só http/https e o que a IA
+//    criou (bah-app:, guardado no Bah): about:blank, data:,
 //    file: (tabelas do Bah), chrome://, chrome-extension://, o player de torrent do próprio Bah
 //    (porta que muda a cada vez) e endereço com usuário:senha não voltam. Teto de abas e de texto.
 //  • A ativa depois de filtrar: se ela mesma não volta, assume a vizinha que sobrou (direita,
@@ -14,6 +15,7 @@
 //    senão o de sempre: as fixadas + uma aba nova, que é a ativa.
 
 import { sanitizePinned } from './tab-strip.ts';
+import { creationIdOf } from './maker.ts';
 
 export type StartupMode = 'newtab' | 'restore';
 /** Padrão pra todo mundo (igual ao Chrome): abrir uma aba nova. */
@@ -42,6 +44,7 @@ export function restorableUrl(url: unknown): url is string {
   if (typeof url !== 'string' || !url || url.length > MAX_SESSION_URL) return false;
   let u: URL;
   try { u = new URL(url); } catch { return false; }
+  if (creationIdOf(url)) return true;           // o que a IA criou fica guardado no Bah (main/creations.ts)
   if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname) return false;
   if (u.username || u.password) return false;   // senha no endereço não vai pro disco
   if (LOOPBACK.test(u.hostname) && u.pathname.startsWith('/webtorrent/')) return false;
