@@ -2119,10 +2119,29 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
 
   // Execute JS directly (from agent or user)
   // ═══ Real OS-level mouse input (Comet-style) ═══
+  // Onde o mouse da IA parou em cada aba. O próximo clique sai DAQUI: menu que abre ao passar o mouse
+  // (Add > Mesh > Box no editor do three.js) fecha se o mouse chega "de fora", e o clique caía no vazio.
+  const lastMouse = new Map<number, { x: number; y: number }>();
+  type Way = 'direct' | 'across' | 'down';
+  /** Reto, primeiro de lado ou primeiro na vertical? O caminho que menos sai do menu onde estão a origem e o alvo. */
+  const pickWay = async (wc: Electron.WebContents, a: { x: number; y: number }, b: { x: number; y: number }, z: number): Promise<Way> => {
+    const js = `(function(ax,ay,bx,by){try{
+      var at=function(x,y){return document.elementFromPoint(x,y)};
+      var home=at(ax,ay),goal=at(bx,by);if(!home||!goal)return 'direct';
+      while(home&&!home.contains(goal))home=home.parentElement;
+      if(!home||home===document.body||home===document.documentElement)return 'direct';
+      var leaves=function(pts){var n=0;for(var i=1;i<pts.length;i++)for(var k=1;k<=12;k++){var p=pts[i-1],q=pts[i],e=at(p[0]+(q[0]-p[0])*k/12,p[1]+(q[1]-p[1])*k/12);if(!e||!home.contains(e))n++}return n/(pts.length-1)};
+      var ways={direct:[[ax,ay],[bx,by]],across:[[ax,ay],[bx,ay],[bx,by]],down:[[ax,ay],[ax,by],[bx,by]]},best='direct',low=1e9;
+      for(var w in ways){var n=leaves(ways[w]);if(n<low){low=n;best=w}}
+      return best}catch(e){return 'direct'}})(${[a.x / z, a.y / z, b.x / z, b.y / z].join(',')})`;
+    const way = await Promise.race([wc.executeJavaScript(js, false).catch(() => 'direct'), sleepMs(500).then(() => 'direct')]);
+    return way === 'across' || way === 'down' ? way : 'direct';
+  };
   ipcMain.handle('input:click', async (_e, wcId: number, x: number, y: number, backendNodeId?: number) => {
     const wc = webContents.fromId(wcId);
     if (!wc) return { success: false, error: 'webContents not found' };
     try {
+      if (!lastMouse.has(wcId)) wc.once('destroyed', () => lastMouse.delete(wcId));
       wc.focus();
       // Re-resolve FRESCO da caixa do alvo pelo backendNodeId (estável a reflow). É chamado
       // no ÚLTIMO instante antes do mouseDown: se a janela mudou de tamanho DURANTE o trajeto
@@ -2147,19 +2166,25 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
       // Humanizado: leve desvio do centro (±2px) + trajeto curto com easing + jitter.
       const tx0 = Math.round(x * z + rnd(-2, 2));
       const ty0 = Math.round(y * z + rnd(-2, 2));
-      const sx = Math.max(0, Math.round(tx0 - rnd(40, 90)));
-      const sy = Math.max(0, Math.round(ty0 - rnd(25, 60)));
-      const steps = 4 + Math.floor(rnd(0, 3));
-      for (let i = 1; i <= steps; i++) {
-        const t = i / steps; const e = t * t * (3 - 2 * t); // smoothstep
-        wc.sendInputEvent({ type: 'mouseMove', x: Math.round(sx + (tx0 - sx) * e), y: Math.round(sy + (ty0 - sy) * e) } as any);
-        await sleepMs(rnd(8, 22));
+      const from = lastMouse.get(wcId) ?? { x: Math.max(0, Math.round(tx0 - rnd(40, 90))), y: Math.max(0, Math.round(ty0 - rnd(25, 60))) };
+      const way = lastMouse.has(wcId) ? await pickWay(wc, from, { x: tx0, y: ty0 }, z) : 'direct';
+      const stops = way === 'across' ? [{ x: tx0, y: from.y }] : way === 'down' ? [{ x: from.x, y: ty0 }] : [];
+      let at = from;
+      for (const to of [...stops, { x: tx0, y: ty0 }]) {
+        const steps = 4 + Math.floor(rnd(0, 3));
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps; const e = t * t * (3 - 2 * t); // smoothstep
+          wc.sendInputEvent({ type: 'mouseMove', x: Math.round(at.x + (to.x - at.x) * e), y: Math.round(at.y + (to.y - at.y) * e) } as any);
+          await sleepMs(rnd(8, 22));
+        }
+        at = to;
       }
       // ÚLTIMO instante: re-resolve a posição (pega resize/scroll ocorrido no trajeto).
       const fresh = await resolveCenter();
       const tx = fresh ? Math.round(fresh.x * z + rnd(-2, 2)) : tx0;
       const ty = fresh ? Math.round(fresh.y * z + rnd(-2, 2)) : ty0;
       wc.sendInputEvent({ type: 'mouseMove', x: tx, y: ty } as any);
+      lastMouse.set(wcId, { x: tx, y: ty });
       await sleepMs(rnd(30, 70));
       // A marca na tela sai daqui: a posição do clique de verdade, na hora dele.
       try { mainWindow?.webContents.send('input:clicked', { wcId, x: tx, y: ty }); } catch {}
