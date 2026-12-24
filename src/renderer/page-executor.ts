@@ -1,4 +1,5 @@
-import { inPage, readFieldNames, type BareField } from './page-probes';
+import { setPageControl } from '../shared/page-control';
+import { inPage, readClickSpots, readFieldNames, type BareField, type ClickSpot } from './page-probes';
 export type BrowserAction =
   | { type: 'plan'; steps: string[] }
   | { type: 'store'; key: string; value: any; source?: string }
@@ -24,10 +25,11 @@ export type BrowserAction =
   | { type: 'switch_tab'; tab: number }
   | { type: 'new_tab'; url: string }
   | { type: 'close_tab'; tab: number }
-  | { type: 'click_ref'; ref: number }
+  | { type: 'click_ref'; ref: number; how?: 'double' | 'right' | 'hover' }
   | { type: 'fill_ref'; ref: number; value: string }
-  | { type: 'click_text'; text: string; nth?: number }
-  | { type: 'click_at'; x: number; y: number }
+  | { type: 'click_text'; text: string; nth?: number; how?: 'double' | 'right' | 'hover' }
+  | { type: 'click_at'; x: number; y: number; how?: 'double' | 'right' | 'hover' }
+  | { type: 'drag'; ref?: number; text?: string; x?: number; y?: number; to_ref?: number; to_text?: string; to_x?: number; to_y?: number; dx?: number; dy?: number }
   | { type: 'type'; text: string }
   | { type: 'fill'; selector?: string; label?: string; value: string }
   | { type: 'press'; key: string }
@@ -55,6 +57,7 @@ export interface InteractiveElement {
   frame?: string;         // dentro de um iframe (host dele): sem backendNodeId — clique por coordenada
   frameNode?: { key: string; id: number };   // nó no documento do iframe (preencher sem depender de foco)
   value?: string;         // campo sem nome no site: o número que está nele agora
+  options?: string[];     // lista suspensa: as opções (a escolhida com *)
   repeatNote?: number;    // "+N elementos similares" colapsados após este (poda de payload)
 }
 
@@ -75,6 +78,8 @@ export interface ToolResult {
   /** Descrição do elemento que cobre o alvo, quando reason === 'element_covered'. */
   covering?: string;
 }
+
+const gesture = (how?: string) => how === 'double' ? 'double_click' : how === 'right' ? 'right_click' : how === 'hover' ? 'hover' : 'click';
 
 export function formatAction(action: BrowserAction): string {
   switch (action.type) {
@@ -102,10 +107,11 @@ export function formatAction(action: BrowserAction): string {
     case 'switch_tab': return `switch_tab(${action.tab})`;
     case 'new_tab': return `new_tab("${action.url}")`;
     case 'close_tab': return `close_tab(${action.tab})`;
-    case 'click_ref': return `click_ref(@${action.ref})`;
+    case 'click_ref': return `${gesture(action.how)}_ref(@${action.ref})`;
     case 'fill_ref': return `fill_ref(@${action.ref}, "${shorten(action.value)}")`;
-    case 'click_text': return `click_text("${action.text}"${action.nth ? `, nth=${action.nth}` : ''})`;
-    case 'click_at': return `click_at(${Math.round(action.x)}, ${Math.round(action.y)})`;
+    case 'click_text': return `${gesture(action.how)}_text("${action.text}"${action.nth ? `, nth=${action.nth}` : ''})`;
+    case 'click_at': return `${gesture(action.how)}_at(${Math.round(action.x)}, ${Math.round(action.y)})`;
+    case 'drag': return `drag(${action.ref != null ? `@${action.ref}` : action.text ? `"${action.text}"` : `${action.x}, ${action.y}`} → ${action.to_ref != null ? `@${action.to_ref}` : action.to_text ? `"${action.to_text}"` : action.to_x != null ? `${action.to_x}, ${action.to_y}` : `${action.dx || 0}, ${action.dy || 0} px`})`;
     case 'type': return `type("${shorten(action.text)}")`;
     case 'fill': return `fill(${action.selector || action.label || 'focused'}, "${shorten(action.value)}")`;
     case 'press': return `press("${action.key}")`;
@@ -229,10 +235,11 @@ export async function observePageViaAXTree(
           }
 
           await nameBareFields(wv, elements);
+          const spots = await clickSpots(wv, elements);
           // Iframes (formulário de vaga, pagamento, reserva embutidos): a árvore da página não os inclui.
           const frameEls = await collectFrameElements(wcId).catch(() => [] as InteractiveElement[]);
           // Filter out elements with no resolved coordinates (off-screen / hidden)
-          const allVisible = [...elements, ...frameEls].filter(e => e.w > 0 && e.h > 0 && e.x > 0 && e.y > 0);
+          const allVisible = [...elements, ...spots, ...frameEls].filter(e => e.w > 0 && e.h > 0 && e.x > 0 && e.y > 0);
           if (allVisible.length >= 4) {
             // PRIORIZAÇÃO POR VIEWPORT (pedido do Gemini): coords do getBoxModel são
             // relativas à viewport, então y <= innerHeight = está na tela. Elementos
@@ -307,6 +314,10 @@ const INTERACTIVE_ROLES = new Set([
 // HTML tags that are inherently interactive
 const INTERACTIVE_TAGS = new Set(['a', 'button', 'input', 'textarea', 'select']);
 
+// Papéis do Chromium para campos de data, hora e cor. Por dentro eles têm "Dia", "Mês" e um botão de calendário,
+// que não aceitam a data inteira: a IA vê só o campo.
+const PICKERS: Record<string, string> = { Date: 'date', InputTime: 'time', DateTime: 'datetime', ColorWell: 'color' };
+
 function buildElementsFromAXTree(nodes: any[]): InteractiveElement[] {
   // Build a map from nodeId for parent lookups
   const nodeMap = new Map<string, any>();
@@ -318,10 +329,15 @@ function buildElementsFromAXTree(nodes: any[]): InteractiveElement[] {
     // Skip hidden, ignored, or generic container nodes
     if (node.ignored) continue;
     if (node.role?.value === 'none' || node.role?.value === 'presentation') continue;
-    if (node.role?.value === 'generic' || node.role?.value === 'InlineTextBox') continue;
+    const richText = (n: any) => n?.properties?.some((p: any) => p.name === 'editable' && p.value?.value === 'richtext');
+    const editor = node.role?.value === 'generic' && richText(node) && !richText(nodeMap.get(node.parentId));
+    if ((node.role?.value === 'generic' && !editor) || node.role?.value === 'InlineTextBox' || node.role?.value === 'RootWebArea') continue;
     if (!node.backendDOMNodeId) continue;
+    let inside = nodeMap.get(node.parentId);
+    while (inside && !PICKERS[inside.role?.value]) inside = nodeMap.get(inside.parentId);
+    if (inside) continue;
 
-    const role = node.role?.value as string | undefined;
+    const role = (editor ? 'textbox' : PICKERS[node.role?.value] || node.role?.value) as string | undefined;
     const name = getProp(node, 'name')?.trim() ?? '';
     const tag = getTagFromRole(role);
 
@@ -379,10 +395,19 @@ function getTagFromRole(role?: string): string {
     case 'link': return 'a';
     case 'textbox': case 'searchbox': return 'input';
     case 'combobox': return 'select';
-    case 'checkbox': return 'input';
+    case 'checkbox': case 'date': case 'time': case 'datetime': case 'color': return 'input';
     case 'radio': return 'input';
     default: return 'div';
   }
+}
+
+async function clickSpots(wv: Electron.WebviewTag, elements: InteractiveElement[]): Promise<InteractiveElement[]> {
+  let spots: ClickSpot[] = [];
+  try {
+    spots = await Promise.race([wv.executeJavaScript(inPage(readClickSpots), false) as Promise<ClickSpot[]>, new Promise<ClickSpot[]>(r => setTimeout(() => r([]), 1500))]);
+  } catch { return []; }
+  return (spots || []).filter(s => !elements.some(e => e.w > 0 && Math.abs(e.x - s.x) <= 4 && Math.abs(e.y - s.y) <= 4))
+    .map(s => ({ id: 0, tag: 'div', role: 'clickable', text: s.name, x: s.x, y: s.y, w: s.w, h: s.h }));
 }
 
 /**
@@ -390,8 +415,8 @@ function getTagFromRole(role?: string): string {
  * Sem isto a IA via nove "textbox" vazios, e a poda ainda os juntava em três: ela não sabia que existiam.
  */
 async function nameBareFields(wv: Electron.WebviewTag, elements: InteractiveElement[]): Promise<void> {
-  const FIELD = new Set(['textbox', 'spinbutton', 'combobox', 'checkbox', 'slider', 'searchbox']);
-  const bare = elements.filter(e => !e.text && !e.placeholder && e.w > 0 && FIELD.has(e.role || ''));
+  const FIELD = new Set(['textbox', 'spinbutton', 'combobox', 'checkbox', 'radio', 'switch', 'slider', 'searchbox', 'listbox', ...Object.values(PICKERS)]);
+  const bare = elements.filter(e => e.w > 0 && FIELD.has(e.role || '') && (e.role === 'combobox' || e.role === 'listbox' || (!e.text && !e.placeholder)));
   if (!bare.length) return;
   let fields: BareField[] = [];
   try {
@@ -399,7 +424,9 @@ async function nameBareFields(wv: Electron.WebviewTag, elements: InteractiveElem
   } catch { return; }
   for (const e of bare) {
     const f = fields.find(f => Math.abs(f.x - e.x) <= 3 && Math.abs(f.y - e.y) <= 3);
-    if (f) { e.text = f.name; e.value = f.value || undefined; }
+    if (!f) continue;
+    e.options = f.options;
+    if (!e.text && !e.placeholder) { e.text = f.name; e.value = f.value || undefined; }
   }
 }
 
@@ -743,8 +770,10 @@ window.__browserTools = window.__browserTools || {
   fill(action) {
     const el = this.findField(action) || this.editableTarget(document.activeElement);
     if (!el) return { success: false, error: 'No matching input found' };
-    el.focus();
     const want = String(action.value || '');
+    const c = (${setPageControl.toString()})(el, want);
+    if (c.handled) return c.ok ? { success: true, info: { now: c.now } } : { success: false, error: c.hint ? c.hint : c.options ? 'Not in this list. Options: ' + c.options.join(' | ') : 'The field did not accept this value.' };
+    el.focus();
     this.insertText(el, want, true);
     const got = this.fieldValue(el);
     if (want && !got) return { success: false, error: 'The field stayed empty — did not accept the text (disabled/custom field?). Try another element.' };

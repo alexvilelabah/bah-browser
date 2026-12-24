@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, session, Menu, clipboard, webContents, shell, dialog, safeStorage, Notification, Tray, nativeImage, components, screen, net as electronNet } from 'electron';
+import { setPageControl } from '../shared/page-control';
 import { autoUpdater } from 'electron-updater';
 import { ElectronBlocker, fullLists } from '@ghostery/adblocker-electron';
 // SEM cross-fetch de propósito — usa o fetch nativo do Electron/Node 24.
@@ -2119,25 +2120,63 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
 
   // Execute JS directly (from agent or user)
   // ═══ Real OS-level mouse input (Comet-style) ═══
-  // Onde o mouse da IA parou em cada aba. O próximo clique sai DAQUI: menu que abre ao passar o mouse
+  // Onde o mouse da IA parou em cada aba. Dentro de um menu, o próximo clique sai DAQUI: menu que abre ao passar o mouse
   // (Add > Mesh > Box no editor do three.js) fecha se o mouse chega "de fora", e o clique caía no vazio.
   const lastMouse = new Map<number, { x: number; y: number }>();
-  type Way = 'direct' | 'across' | 'down';
-  /** Reto, primeiro de lado ou primeiro na vertical? O caminho que menos sai do menu onde estão a origem e o alvo. */
+  type Way = 'near' | 'direct' | 'across' | 'down';
+  /** Origem e alvo no mesmo menu (caixa pequena em comum)? O caminho que menos sai dele: reto, de lado ou na vertical.
+   *  Senão 'near': chega de perto do alvo. Atravessar a página abriria os menus do caminho por cima do alvo. */
   const pickWay = async (wc: Electron.WebContents, a: { x: number; y: number }, b: { x: number; y: number }, z: number): Promise<Way> => {
     const js = `(function(ax,ay,bx,by){try{
       var at=function(x,y){return document.elementFromPoint(x,y)};
-      var home=at(ax,ay),goal=at(bx,by);if(!home||!goal)return 'direct';
+      var home=at(ax,ay),goal=at(bx,by);if(!home||!goal)return 'near';
       while(home&&!home.contains(goal))home=home.parentElement;
-      if(!home||home===document.body||home===document.documentElement)return 'direct';
+      if(!home||home===document.body||home===document.documentElement||home.clientWidth*home.clientHeight>innerWidth*innerHeight/4)return 'near';
       var leaves=function(pts){var n=0;for(var i=1;i<pts.length;i++)for(var k=1;k<=12;k++){var p=pts[i-1],q=pts[i],e=at(p[0]+(q[0]-p[0])*k/12,p[1]+(q[1]-p[1])*k/12);if(!e||!home.contains(e))n++}return n/(pts.length-1)};
       var ways={direct:[[ax,ay],[bx,by]],across:[[ax,ay],[bx,ay],[bx,by]],down:[[ax,ay],[ax,by],[bx,by]]},best='direct',low=1e9;
       for(var w in ways){var n=leaves(ways[w]);if(n<low){low=n;best=w}}
-      return best}catch(e){return 'direct'}})(${[a.x / z, a.y / z, b.x / z, b.y / z].join(',')})`;
-    const way = await Promise.race([wc.executeJavaScript(js, false).catch(() => 'direct'), sleepMs(500).then(() => 'direct')]);
-    return way === 'across' || way === 'down' ? way : 'direct';
+      return best}catch(e){return 'near'}})(${[a.x / z, a.y / z, b.x / z, b.y / z].join(',')})`;
+    const way = await Promise.race([wc.executeJavaScript(js, false).catch(() => 'near'), sleepMs(500).then(() => 'near')]);
+    return way === 'across' || way === 'down' || way === 'direct' ? way : 'near';
   };
-  ipcMain.handle('input:click', async (_e, wcId: number, x: number, y: number, backendNodeId?: number) => {
+  // Arrastar: barra, cartão, desenho em canvas. Pelo CDP porque o "arrastar e soltar" do HTML precisa dos eventos de drag.
+  ipcMain.handle('input:drag', async (_e, wcId: number, from: { x: number; y: number }, to: { x: number; y: number }) => {
+    const wc = webContents.fromId(wcId);
+    if (!wc) return { success: false, error: 'webContents not found' };
+    let data: any = null, over = false;
+    const onMsg = (_ev: unknown, method: string, params: any) => { if (method === 'Input.dragIntercepted') data = params?.data; };
+    const cdp = (method: string, params: any) => wc.debugger.sendCommand(method, params);
+    try {
+      await sharedEnsureDebugger(wc, wcId);
+      wc.debugger.on('message', onMsg);
+      await cdp('Input.setInterceptDrags', { enabled: true });
+      const mouse = (type: string, p: { x: number; y: number }, down: boolean) =>
+        cdp('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: down || type !== 'mouseMoved' ? 'left' : 'none', buttons: down ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1 });
+      const drag = (type: string, p: { x: number; y: number }) => cdp('Input.dispatchDragEvent', { type, x: p.x, y: p.y, data });
+      await mouse('mouseMoved', from, false);
+      const z = wc.getZoomFactor() || 1;
+      try { mainWindow?.webContents.send('input:clicked', { wcId, x: from.x * z, y: from.y * z }); } catch {}
+      await mouse('mousePressed', from, true);
+      const steps = 14;
+      for (let i = 1; i <= steps; i++) {
+        const p = { x: from.x + (to.x - from.x) * i / steps, y: from.y + (to.y - from.y) * i / steps };
+        if (!data) await mouse('mouseMoved', p, true);
+        if (data) { await drag(over ? 'dragOver' : 'dragEnter', p); over = true; }
+        await sleepMs(rnd(12, 26));
+      }
+      if (data) { await drag('dragEnter', to); await drag('dragOver', to); await drag('drop', to); }
+      await mouse('mouseReleased', to, false);
+      lastMouse.set(wcId, { x: Math.round(to.x * z), y: Math.round(to.y * z) });
+      return { success: true, info: { from, to } };
+    } catch (e: any) {
+      return { success: false, error: String(e?.message ?? e) };
+    } finally {
+      wc.debugger.off('message', onMsg);
+      await cdp('Input.setInterceptDrags', { enabled: false }).catch(() => {});
+    }
+  });
+
+  ipcMain.handle('input:click', async (_e, wcId: number, x: number, y: number, backendNodeId?: number, how?: 'double' | 'right' | 'hover') => {
     const wc = webContents.fromId(wcId);
     if (!wc) return { success: false, error: 'webContents not found' };
     try {
@@ -2166,8 +2205,9 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
       // Humanizado: leve desvio do centro (±2px) + trajeto curto com easing + jitter.
       const tx0 = Math.round(x * z + rnd(-2, 2));
       const ty0 = Math.round(y * z + rnd(-2, 2));
-      const from = lastMouse.get(wcId) ?? { x: Math.max(0, Math.round(tx0 - rnd(40, 90))), y: Math.max(0, Math.round(ty0 - rnd(25, 60))) };
-      const way = lastMouse.has(wcId) ? await pickWay(wc, from, { x: tx0, y: ty0 }, z) : 'direct';
+      const last = lastMouse.get(wcId);
+      const way = last ? await pickWay(wc, last, { x: tx0, y: ty0 }, z) : 'near';
+      const from = last && way !== 'near' ? last : { x: Math.max(0, Math.round(tx0 - rnd(40, 90))), y: Math.max(0, Math.round(ty0 - rnd(25, 60))) };
       const stops = way === 'across' ? [{ x: tx0, y: from.y }] : way === 'down' ? [{ x: from.x, y: ty0 }] : [];
       let at = from;
       for (const to of [...stops, { x: tx0, y: ty0 }]) {
@@ -2186,11 +2226,15 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
       wc.sendInputEvent({ type: 'mouseMove', x: tx, y: ty } as any);
       lastMouse.set(wcId, { x: tx, y: ty });
       await sleepMs(rnd(30, 70));
+      if (how === 'hover') return { success: true, info: { x: tx, y: ty, hovering: true } };
       // A marca na tela sai daqui: a posição do clique de verdade, na hora dele.
       try { mainWindow?.webContents.send('input:clicked', { wcId, x: tx, y: ty }); } catch {}
-      wc.sendInputEvent({ type: 'mouseDown', x: tx, y: ty, button: 'left', clickCount: 1 } as any);
-      await sleepMs(rnd(60, 130));
-      wc.sendInputEvent({ type: 'mouseUp', x: tx, y: ty, button: 'left', clickCount: 1 } as any);
+      const button = how === 'right' ? 'right' : 'left';
+      for (let n = 1; n <= (how === 'double' ? 2 : 1); n++) {
+        wc.sendInputEvent({ type: 'mouseDown', x: tx, y: ty, button, clickCount: n } as any);
+        await sleepMs(rnd(60, 130));
+        wc.sendInputEvent({ type: 'mouseUp', x: tx, y: ty, button, clickCount: n } as any);
+      }
       return { success: true, info: { x: tx, y: ty, refreshed: !!fresh } };
     } catch (e: any) {
       return { success: false, error: String(e?.message ?? e) };
@@ -2312,6 +2356,23 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
   //   stale=true   → element no longer exists (caller should re-observe)
   //   covered=true → an unrelated element is on top at the click point
   //   x, y         → fresh center coordinates to click (use instead of cached ones)
+  // Lista, data, barra, caixa de marcar: muda pelo próprio elemento (setPageControl). handled=false = campo de digitar.
+  ipcMain.handle('cdp:set-control', async (_e, wcId: number, backendNodeId: number, value: string) => {
+    const wc = webContents.fromId(wcId);
+    if (!wc) return { handled: false };
+    try {
+      await ensureDebugger(wc, wcId);
+      await wc.debugger.sendCommand('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
+      const objectId = (await wc.debugger.sendCommand('DOM.resolveNode', { backendNodeId }) as any)?.object?.objectId;
+      if (!objectId) return { handled: false };
+      const r = await wc.debugger.sendCommand('Runtime.callFunctionOn', {
+        objectId, functionDeclaration: `function(v){return (${setPageControl.toString()})(this,v)}`, arguments: [{ value: String(value ?? '') }], returnByValue: true,
+      }) as any;
+      wc.debugger.sendCommand('Runtime.releaseObject', { objectId }).catch(() => {});
+      return r?.result?.value ?? { handled: false };
+    } catch { return { handled: false }; }
+  });
+
   ipcMain.handle('cdp:verify-click', async (_e, wcId: number, backendNodeId: number) => {
     const wc = webContents.fromId(wcId);
     if (!wc) return { error: 'webContents not found' };
@@ -2321,6 +2382,16 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
       let box: any = null;
       try {
         box = await wc.debugger.sendCommand('DOM.getBoxModel', { backendNodeId }) as any;
+        // Fora da vista: rola até ele e espera parar (há sites com rolagem suave). Clicar "pelo texto", como antes,
+        // acertava o rótulo de mesmo nome em vez do botão.
+        await wc.debugger.sendCommand('DOM.scrollIntoViewIfNeeded', { backendNodeId }).catch(() => {});
+        for (let i = 0; i < 12; i++) {
+          const now = await wc.debugger.sendCommand('DOM.getBoxModel', { backendNodeId }) as any;
+          const still = String(now?.model?.border) === String(box?.model?.border);
+          box = now;
+          if (still) break;
+          await sleepMs(60);
+        }
       } catch {
         return { ok: true, stale: true };
       }
@@ -2331,43 +2402,27 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
       const cx = Math.round((Math.min(...xs) + Math.max(...xs)) / 2);
       const cy = Math.round((Math.min(...ys) + Math.max(...ys)) / 2);
 
-      // 2. Hit-test: what element actually sits at the target's center?
+      // 2. Hit-test: what element actually sits at the target's center? Pela própria página: o DOM.getNodeForLocation
+      // conta a partir do topo do documento, e com a página rolada olhava o lugar errado ("coberto" sem estar).
       let covered = false;
       let covering: string | undefined;
       try {
-        const hit = await wc.debugger.sendCommand('DOM.getNodeForLocation', {
-          x: cx, y: cy, includeUserAgentShadowDOM: false,
-        }) as any;
-        const hitBackend = hit?.backendNodeId;
-        if (hitBackend && hitBackend !== backendNodeId) {
-          // Different node on top — confirm it's truly unrelated (not a child icon/span or wrapping parent)
-          const tObj = await wc.debugger.sendCommand('DOM.resolveNode', { backendNodeId }) as any;
-          const hObj = await wc.debugger.sendCommand('DOM.resolveNode', { backendNodeId: hitBackend }) as any;
-          const tId = tObj?.object?.objectId;
-          const hId = hObj?.object?.objectId;
-          if (tId && hId) {
-            const rel = await wc.debugger.sendCommand('Runtime.callFunctionOn', {
-              objectId: tId,
-              functionDeclaration: 'function(o){return this===o||this.contains(o)||o.contains(this);}',
-              arguments: [{ objectId: hId }],
-              returnByValue: true,
-            }) as any;
-            if (rel?.result?.value !== true) {
-              covered = true;
-              try {
-                const desc = await wc.debugger.sendCommand('DOM.describeNode', { backendNodeId: hitBackend }) as any;
-                const n = desc?.node;
-                covering = String(n?.nodeName || '?').toLowerCase();
-                const attrs = n?.attributes || [];
-                for (let i = 0; i < attrs.length; i += 2) {
-                  if (attrs[i] === 'id') covering += '#' + attrs[i + 1];
-                  else if (attrs[i] === 'aria-label') covering += ' [' + String(attrs[i + 1]).slice(0, 40) + ']';
-                }
-              } catch { /* describe is best-effort */ }
-            }
-          }
-          if (tId) wc.debugger.sendCommand('Runtime.releaseObject', { objectId: tId }).catch(() => {});
-          if (hId) wc.debugger.sendCommand('Runtime.releaseObject', { objectId: hId }).catch(() => {});
+        const objectId = (await wc.debugger.sendCommand('DOM.resolveNode', { backendNodeId }) as any)?.object?.objectId;
+        if (objectId) {
+          const hit = await wc.debugger.sendCommand('Runtime.callFunctionOn', {
+            objectId,
+            functionDeclaration: `function(x,y){
+              if(this.getBoundingClientRect){var r=this.getBoundingClientRect();x=r.left+r.width/2;y=r.top+r.height/2}
+              var root=this.getRootNode(),o=(root.elementFromPoint?root:document).elementFromPoint(x,y);
+              if(!o||o===this||this.contains(o)||o.contains(this))return null;
+              var l=o.closest&&o.closest('label');if(l&&l.control===this)return null;
+              return o.tagName.toLowerCase()+(o.id?'#'+o.id:'')+(o.getAttribute('aria-label')?' ['+o.getAttribute('aria-label').slice(0,40)+']':'')}`,
+            arguments: [{ value: cx }, { value: cy }],
+            returnByValue: true,
+          }) as any;
+          covering = hit?.result?.value || undefined;
+          covered = !!covering;
+          wc.debugger.sendCommand('Runtime.releaseObject', { objectId }).catch(() => {});
         }
       } catch { /* hit-test unavailable (e.g. off-screen) — don't block the click */ }
 

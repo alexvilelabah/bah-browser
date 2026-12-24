@@ -69,12 +69,13 @@ export function detectManualHelpNeed(
 
   const hardLoginGate = LOGIN_BLOCK_PATTERNS.test(page);
   const loginVisible = LOGIN_UI_PATTERNS.test(page);
+  const urlLooksLikeLogin = /\/(login|signin|sign-in|entrar|account\/login|accounts)/i.test(observation.url);
+  // Telefone, e-mail e CPF existem em qualquer formulário de contato ou pedido: sozinhos não são tela de login.
   const loginFormVisible = LOGIN_FORM_PATTERNS.test(page) || observation.interactive_elements.some(e => {
     const label = normalize(`${e.text || ''} ${e.aria || ''} ${e.placeholder || ''}`);
-    return /senha|password|e-?mail|email|telefone|phone|cpf/.test(label);
+    return /senha|password/.test(label) || ((loginVisible || urlLooksLikeLogin) && /e-?mail|email|telefone|phone|cpf/.test(label));
   });
   const looksLoggedIn = LOGGED_IN_HINT_PATTERNS.test(page);
-  const urlLooksLikeLogin = /\/(login|signin|sign-in|entrar|account\/login|accounts)/i.test(observation.url);
   const likelyStuckOnLogin = privateTask
     && !looksLoggedIn
     && (loginFormVisible || urlLooksLikeLogin || (loginVisible && noEffectCount >= 2))

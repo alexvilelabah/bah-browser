@@ -195,9 +195,11 @@ Never generate JavaScript, CSS selectors unless using the fill tool selector fie
 - read_aloud: { "action": "read_aloud", "text"?: string } — reads text ALOUD with the computer's voice (text-to-speech, pt-BR). With no "text" it reads the current page's main content. Use for "leia isso pra mim", "leia a notícia em voz alta".
 - report: { "action": "report", "summary": string } — FINAL action. Delivers your synthesized answer/summary to the user and ends the task.
 - click_ref: { "action": "click_ref", "ref": number } — PREFERRED. Clicks the element with that id from interactive_elements. Most reliable.
-- fill_ref: { "action": "fill_ref", "ref": number, "value": string } — PREFERRED for inputs. Fills the input element with that id.
+- fill_ref: { "action": "fill_ref", "ref": number, "value": string } — PREFERRED for inputs. Fills the input element with that id. Also chooses in lists (value = one of its options), sets dates (YYYY-MM-DD), times (HH:MM), sliders (a number) and checkboxes (true/false).
 - click_text: { "action": "click_text", "text": string, "nth"?: number } fallback when the right element isn't in the ref list.
 - click_at: { "action": "click_at", "x": number, "y": number } clicks at pixel coordinates of the attached screenshot (only when one is attached), useful when text selection fails.
+- double_click / right_click / hover: { "action": "hover", "ref": number } (or "text", or "x" and "y") — the other mouse gestures. hover opens menus and buttons that appear when the mouse is over something.
+- drag: { "action": "drag", "ref": number, "to_ref": number } — hold and move: cards, sliders, drawing on a canvas. Start with "ref", "text" or "x","y"; end with "to_ref", "to_text", "to_x","to_y", or a distance "dx","dy" in pixels.
 - type: { "action": "type", "text": string } types into the currently focused element.
 - fill: { "action": "fill", "selector"?: string, "label"?: string, "value": string } fills an input, textarea, or rich text editor by selector, visible label, placeholder, name, or currently focused editable area.
 - press: { "action": "press", "key": string } presses Enter, Tab, Escape, ArrowDown, etc.

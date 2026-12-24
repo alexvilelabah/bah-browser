@@ -27,10 +27,11 @@ export type AgentAction =
   | { type: 'switch_tab'; tab: number }
   | { type: 'new_tab'; url: string }
   | { type: 'close_tab'; tab: number }
-  | { type: 'click_ref'; ref: number }
+  | { type: 'click_ref'; ref: number; how?: 'double' | 'right' | 'hover' }
   | { type: 'fill_ref'; ref: number; value: string }
-  | { type: 'click_text'; text: string; nth?: number }
-  | { type: 'click_at'; x: number; y: number }
+  | { type: 'click_text'; text: string; nth?: number; how?: 'double' | 'right' | 'hover' }
+  | { type: 'click_at'; x: number; y: number; how?: 'double' | 'right' | 'hover' }
+  | { type: 'drag'; ref?: number; text?: string; x?: number; y?: number; to_ref?: number; to_text?: string; to_x?: number; to_y?: number; dx?: number; dy?: number }
   | { type: 'type'; text: string }
   | { type: 'fill'; selector?: string; label?: string; value: string }
   | { type: 'press'; key: string }
@@ -88,6 +89,10 @@ const VALID_ACTIONS = new Set([
   'fill_ref',
   'click_text',
   'click_at',
+  'double_click',
+  'right_click',
+  'hover',
+  'drag',
   'type',
   'fill',
   'press',
@@ -328,6 +333,17 @@ export class PageAgent {
         return { type: 'close_tab', tab: Number(action.tab) };
       case 'click_ref':
         return { type: 'click_ref', ref: Number(action.ref) };
+      // Os outros gestos do mouse são um clique com outro jeito, no alvo por ref, texto ou coordenada.
+      case 'double_click': case 'right_click': case 'hover': {
+        const how = action.type === 'double_click' ? 'double' as const : action.type === 'right_click' ? 'right' as const : 'hover' as const;
+        if (action.ref != null) return { type: 'click_ref', ref: Number(action.ref), how };
+        if (action.text) return { type: 'click_text', text: String(action.text), nth: toOptionalNumber(action.nth), how };
+        return { type: 'click_at', x: Number(action.x), y: Number(action.y), how };
+      }
+      case 'drag': {
+        const n = (v: unknown) => toOptionalNumber(v as any);
+        return { type: 'drag', ref: n(action.ref ?? action.from_ref), text: action.text ? String(action.text) : undefined, to_text: action.to_text ? String(action.to_text) : undefined, x: n(action.x ?? action.from_x), y: n(action.y ?? action.from_y), to_ref: n(action.to_ref), to_x: n(action.to_x), to_y: n(action.to_y), dx: n(action.dx), dy: n(action.dy) };
+      }
       case 'fill_ref':
         return { type: 'fill_ref', ref: Number(action.ref), value: String(action.value ?? '') };
       case 'click_text':
@@ -408,6 +424,11 @@ export function validateAction(a: AgentAction): string | null {
     case 'click_text': return nonEmpty(a.text) ? null : 'click_text needs a non-empty "text"';
     case 'click_at':
       return (Number.isFinite(a.x) && Number.isFinite(a.y)) ? null : 'click_at needs finite numeric "x" and "y"';
+    case 'drag': {
+      const ok = (v: unknown) => Number.isFinite(v as number);
+      if (!ok(a.ref) && !nonEmpty(a.text) && !(ok(a.x) && ok(a.y))) return 'drag needs where to start: "ref", "text", or "x" and "y"';
+      return ok(a.to_ref) || nonEmpty(a.to_text) || (ok(a.to_x) && ok(a.to_y)) || ok(a.dx) || ok(a.dy) ? null : 'drag needs where to end: "to_ref", "to_text", or "to_x" and "to_y", or "dx"/"dy"';
+    }
     case 'type': return nonEmpty(a.text) ? null : 'type needs non-empty "text"';
     case 'fill': return typeof a.value === 'string' ? null : 'fill needs a string "value"';
     case 'press': return nonEmpty(a.key) ? null : 'press needs a non-empty "key" (e.g. Enter, Escape, Tab)';

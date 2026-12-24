@@ -1,4 +1,4 @@
-import { findTextTarget, inPage } from './page-probes';
+import { chooseInList, findTextTarget, inPage } from './page-probes';
 import React, { useRef, useCallback, useEffect, useMemo, useState } from 'react';
 import AgentVisualOverlay, { AgentVisualState, ClickRipple } from './components/AgentVisualOverlay';
 import { AppGuideBar, BeginnerTour } from './components/AppGuide';
@@ -63,6 +63,7 @@ import {
   resolveVisionMode,
   type VisionImage,
   type VisionMode,
+  providerAcceptsImages,
 } from '../shared/vision';
 import {
   buildKnownSitesBlock,
@@ -182,8 +183,10 @@ declare global {
       cancelVideoDownload?: (id: string) => Promise<any>;
       retryVideoDownload?: (id: string) => Promise<any>;
       onTorrentEvent?: (cb: (info: any) => void) => (() => void);
+      setControl?: (wcId: number, backendNodeId: number, value: string) => Promise<{ handled: boolean; ok?: boolean; now?: string; options?: string[]; hint?: string }>;
+      realDrag?: (wcId: number, from: { x: number; y: number }, to: { x: number; y: number }) => Promise<any>;
       onAgentClicked?: (cb: (p: { wcId: number; x: number; y: number }) => void) => () => void;
-      realClick?: (wcId: number, x: number, y: number, backendNodeId?: number) => Promise<any>;
+      realClick?: (wcId: number, x: number, y: number, backendNodeId?: number, how?: 'double' | 'right' | 'hover') => Promise<any>;
       realType?: (wcId: number, text: string) => Promise<any>;
       abortTyping?: () => Promise<any>;
       realKey?: (wcId: number, key: string) => Promise<any>;
@@ -2171,6 +2174,9 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               let replanRequested = false;
               let lastSeenUrl = '';
               let stepsOnSameUrl = 0;
+              let canReplay = true;  // duplo clique, passar o mouse e arrastar não têm repetição sem IA
+              let simplePage = '';   // endereço que tem poucos botões mesmo depois de esperar
+              let finalLooks = 0, lastLookStep = -1, lastShapeStep = -1;   // último número mudado no painel de um editor
               let lastFillStep = -99;   // último campo preenchido com sucesso nesta página
               let usedInitialShortcut = false;
               const commandLooksLikeImageTextRead = looksLikeTextReadIntent(command);
@@ -2232,7 +2238,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               // FAST MODE (browser-use #2): queue of remaining batched actions to run
               // without calling the LLM again. stableId lets us remap a ref to the fresh
               // observation; if the element vanished, the whole batch is discarded.
-              let actionQueue: Array<{ action: BrowserAction; stableId?: number }> = [];
+              let actionQueue: Array<{ action: BrowserAction; stableId?: number; spot?: { text: string; x: number; y: number } }> = [];
               let invalidActionRetries = 0; // re-prompt on malformed model output instead of ending
               let localHelpPauses = 0;   // a dead local model pauses for help, it does not kill the run
               let lastActionSummary = '';  // what the previous step did
@@ -2295,7 +2301,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                 recentRunsRef.current.set(taskTabId, tabRuns);
                 // Run com passos de página bem-sucedidos = receita reaproveitável.
                 // (Replays não regravam: a receita original é a fonte da verdade.)
-                if (status === 'success' && !repeatIntent && macroTraceRef.current.length > 0) {
+                if (status === 'success' && canReplay && !repeatIntent && macroTraceRef.current.length > 0) {
                   saveLastMacro({ command, steps: [...macroTraceRef.current], savedAt: Date.now() });
                   onProgress({ kind: 'status', message: `🧠 Sequence recorded (${macroTraceRef.current.length} step(s)). Say "repeat" or "repeat 100 times" to re-run it without spending AI.` });
                 }
@@ -2591,7 +2597,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   // Reuse last step's post-action observation when the page hasn't changed.
                   const observationWasCarried: boolean = !!(carriedObservation
                     && wv.getURL() === carriedObservation.url
-                    && carriedObservation.interactive_elements.length >= 8);
+                    && (carriedObservation.interactive_elements.length >= 8 || carriedObservation.url === simplePage));
                   console.log(`[Agent] step ${step + 1} → observePageViaAXTree${observationWasCarried ? ' (reusing post-action observation)' : ''}`);
                   let observation: ObservedState = observationWasCarried
                     ? carriedObservation!
@@ -2611,12 +2617,14 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   if (!observationWasCarried && !isHungObservation(observation)) {
                     let initTries = 0;
                     const maxInitTries = commandLooksLikeGoogleLogin ? 1 : 2;
-                    while (initTries < maxInitTries && observation.interactive_elements.length < 8) {
+                    while (initTries < maxInitTries && observation.interactive_elements.length < 8 && observation.url !== simplePage) {
                       await new Promise(r => setTimeout(r, commandLooksLikeGoogleLogin ? 1000 : 2000));
                       observation = await observeFast(wv, observeTimeoutMs);
                       if (isHungObservation(observation)) break;
                       initTries++;
                     }
+                    // Já esperou e continua com poucos botões: é uma página simples, não uma página carregando.
+                    if (observation.interactive_elements.length > 0 && observation.interactive_elements.length < 8 && !isHungObservation(observation)) simplePage = observation.url;
                   }
                   rememberObservedSite(observation);
                   if (skipManualHelpDetectionOnce) {
@@ -2726,6 +2734,10 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       const el = observation.interactive_elements.find(e => e.backendNodeId === q.stableId);
                       if (!el) { actionQueue = []; break; } // page changed → drop batch, ask the LLM
                       a = { ...a, ref: el.id } as BrowserAction;
+                    } else if ((a.type === 'click_ref' || a.type === 'fill_ref') && q.spot) {
+                      const el = observation.interactive_elements.find(e => e.text === q.spot!.text && Math.abs(e.x - q.spot!.x) < 4 && Math.abs(e.y - q.spot!.y) < 4);
+                      if (!el) { actionQueue = []; break; }
+                      a = { ...a, ref: el.id } as BrowserAction;
                     }
                     action = a;
                     fromQueue = true;
@@ -2772,6 +2784,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       if (e.pressed !== undefined) attrs.push(`pressed="${e.pressed}"`);
                       if (e.checked !== undefined) attrs.push(`checked="${e.checked}"`);
                       if (e.value) attrs.push(`value="${e.value}"`);
+                      if (e.options?.length) attrs.push(`options="${e.options.join(' | ')}"`);
                       if (e.placeholder) attrs.push(`placeholder="${e.placeholder.slice(0, 40)}"`);
                       if (e.href) attrs.push(`href="${e.href.slice(0, 60)}"`);
                       if (e.frame) attrs.push(`frame="${e.frame}"`);
@@ -3056,11 +3069,13 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   // ref's stable backendNodeId so it can be remapped to the next observation.
                   if (Array.isArray(result?.actions) && result.actions.length > 1) {
                     actionQueue = result.actions.slice(1).map((a: BrowserAction) => {
-                      let stableId: number | undefined;
+                      let stableId: number | undefined, spot: { text: string; x: number; y: number } | undefined;
                       if ((a.type === 'click_ref' || a.type === 'fill_ref') && 'ref' in a) {
-                        stableId = observation.interactive_elements.find(e => e.id === (a as any).ref)?.backendNodeId;
+                        const e = observation.interactive_elements.find(e => e.id === (a as any).ref);
+                        stableId = e?.backendNodeId;
+                        if (e && stableId == null) spot = { text: e.text, x: e.x, y: e.y };
                       }
-                      return { action: a, stableId };
+                      return { action: a, stableId, spot };
                     });
                     onProgress({ kind: 'status', message: `⚡ batch of ${result.actions.length} actions planned` });
                   }
@@ -3098,6 +3113,28 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     continue;
                   }
                   loopStrikes = 0;   // ação nova/produtiva → zera o disjuntor
+                  // Montou algo num desenho (canvas)? Olha o resultado antes de dizer "pronto". Quem olha não sabe o que
+                  // foi feito, só o que foi pedido: olhando com o próprio plano na cabeça, a IA via telhado pontudo onde
+                  // havia um cilindro. Sem mudança desde a última olhada, o "pronto" vale.
+                  if ((action.type === 'report' || (action.type === 'done' && action.success)) && visionMode !== 'off' && providerAcceptsImages(shotProvider)
+                      && lastShapeStep > lastLookStep && finalLooks < 3) {
+                    finalLooks++; lastLookStep = step;
+                    onProgress({ kind: 'status', message: `👀 ${t('agent.finalLook')}` });
+                    const frame = await withTimeout(captureFrame({ image: true, png: false, agentVision: true }), 8000, undefined as any).catch(() => undefined);
+                    const look: any = frame?.image ? await raceCancel(window.electronAPI?.aiChat([
+                      `The user asked: "${command}". This screenshot is what was built so far. You did not build it.`,
+                      'Look ONLY at the drawing area, not at names or numbers in panels. Colored arrows, handles, yellow outlines and the grid belong to the editor: ignore them.',
+                      'For each thing the user asked for, say in one short line whether you can SEE it and whether its shape, size and place are right. Mention pieces that float, overlap or are cut off by the edge of the view.',
+                      'Then list what must be fixed. If a person would accept it as it is, end with exactly LOOKS RIGHT.',
+                    ].join('\n'), '', true, store.localSettings.enabled, undefined, undefined, undefined, frame.image)).catch(() => undefined) : undefined;
+                    throwIfCancelled();
+                    const seen = look?.vision?.attached === false ? '' : String(look?.response || '').trim();
+                    console.log(`[Agent] final look ${finalLooks}: ${seen ? (/LOOKS RIGHT\W*$/.test(seen) ? 'right' : 'needs fixing') : 'no picture'}`);
+                    if (seen && !/LOOKS RIGHT\W*$/.test(seen)) {
+                      history += `\nFINAL LOOK (someone who sees only the screen describes what you built): ${seen.slice(0, 900)}\nFix what is really wrong: click a piece's name in the list to select it, then change its fields (its shape may be in another tab, such as Geometry). Then finish.`;
+                      continue;
+                    }
+                  }
                   // ── FREIO ANTI-COLETA (crucial pro modelo LOCAL) ──────────────────
                   // extract_text é isento do loop-detector acima (re-extrair é "inofensivo").
                   // Mas modelo fraco (qwen local) re-extrai o mesmo texto várias vezes sem
@@ -3243,7 +3280,18 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       let clickX = target.x;
                       let clickY = target.y;
                       let verifyBlocked = false;
-                      if (target.backendNodeId != null && window.electronAPI?.verifyClick) {
+                      const wanted = action.type === 'fill_ref' ? action.value : '';
+                      const ctl = action.type === 'fill_ref' && target.backendNodeId != null
+                        ? await window.electronAPI?.setControl?.(wcId, target.backendNodeId, wanted).catch(() => undefined) : undefined;
+                      if (ctl?.handled) {
+                        verifyBlocked = true;
+                        toolResult = ctl.ok ? { success: true, info: { ref: action.ref, now: ctl.now } }
+                          : { success: false, error: ctl.hint || (ctl.options ? `"${wanted}" is not in this list. Options: ${ctl.options.join(' | ')}` : `The field did not accept "${wanted}". Dates are YYYY-MM-DD, times HH:MM.`) };
+                      } else if (action.type === 'click_ref' && !action.how && target.options?.length) {
+                        // Abrir a lista não adianta: ela é uma janela do sistema, fora da página.
+                        verifyBlocked = true;
+                        toolResult = { success: true, info: { list: `This is a drop-down list. Choose with fill_ref @${action.ref} and one of: ${target.options.join(' | ')}` } };
+                      } else if (target.backendNodeId != null && window.electronAPI?.verifyClick) {
                         const v = await window.electronAPI.verifyClick(wcId, target.backendNodeId).catch(() => null);
                         if (v && !v.error) {
                           if (v.stale) {
@@ -3286,7 +3334,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       // Se não achar href, cai no clique normal.
                       let r: any;
                       const isLinkTarget = target.tag === 'a' || target.role === 'link';
-                      if (action.type === 'click_ref' && !isOffscreen && isLinkTarget && isSearchResultHost(observation.url)) {
+                      if (action.type === 'click_ref' && !action.how && !isOffscreen && isLinkTarget && isSearchResultHost(observation.url)) {
                         const href = await withTimeout(
                           wv.executeJavaScript(`(function(x,y){try{var el=document.elementFromPoint(x,y);var a=el&&el.closest&&el.closest('a[href]');var h=a&&a.href;return (h&&/^https?:/i.test(h)&&!/^javascript:/i.test(h))?h:null;}catch(e){return null;}})(${clickX},${clickY})`).catch(() => null),
                           2500, null) as string | null;
@@ -3296,6 +3344,9 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                           await waitForWebviewSettled(wv, beforeNavUrl);
                           r = { success: true, info: { navigatedHref: href, ref: action.ref } };
                         }
+                      }
+                      if (r === undefined && action.type === 'click_ref' && action.how && target.frameNode?.key.startsWith('oopif:')) {
+                        r = { success: false, error: 'This gesture is not possible inside this frame. Use a normal click.' };
                       }
                       if (r === undefined) {
                         // Bounded: the offscreen fallback runs click_text via executeJavaScript,
@@ -3309,7 +3360,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                             // Iframe de OUTRO processo: sendInputEvent para no <iframe>; clica pela sessão CDP do frame.
                             ? (markClick(wv as unknown as Element, target.x * (wv.getZoomFactor?.() || 1), target.y * (wv.getZoomFactor?.() || 1)),
                               await window.electronAPI?.frameClick?.(wcId, target.frameNode.key, target.frameNode.id))
-                            : await window.electronAPI?.realClick?.(wcId, clickX, clickY, target.backendNodeId);
+                            : await window.electronAPI?.realClick?.(wcId, clickX, clickY, target.backendNodeId, action.type === 'click_ref' ? action.how : undefined);
                       }
                       if (action.type === 'fill_ref' && target.frameNode) {
                         // Campo dentro de iframe: preenche no nó do documento do iframe (o foco do iframe se perde
@@ -3322,12 +3373,16 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                         await new Promise(rr => setTimeout(rr, 200));
                         // Select existing content via JS (works for inputs and contenteditable)
                         await withTimeout(
-                          wv.executeJavaScript(`(function(){const el=document.activeElement;if(!el)return;try{if(el.select)el.select();else if(el.setSelectionRange)el.setSelectionRange(0,(el.value||'').length);else{const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);}}catch(e){}})()`),
+                          wv.executeJavaScript(`(function(){let el=document.activeElement;while(el&&el.shadowRoot&&el.shadowRoot.activeElement)el=el.shadowRoot.activeElement;if(!el)return;try{if(el.select)el.select();else if(el.setSelectionRange)el.setSelectionRange(0,(el.value||'').length);else{const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);}}catch(e){}})()`),
                           3000, null);
                         await new Promise(rr => setTimeout(rr, 80));
                         await realTypeCancellable(wcId, action.value);
                         throwIfCancelled();
+                        // Confere: campo vazio depois de digitar não é "deu certo".
+                        const left = action.value.trim() ? await withTimeout(wv.executeJavaScript(`(function(){let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;if(!e||e===document.body||e.tagName==='IFRAME')return null;return 'value' in e?String(e.value):e.isContentEditable?e.innerText:null})()`) as Promise<string | null>, 2000, null) : null;
+                        if (left === '') r = { success: false, error: 'The field is still empty after typing — it did not accept this text.' };
                         // Número solto num painel (posição, tamanho) só vale quando a pessoa sai do campo.
+                        if (target.value) lastShapeStep = step;
                         if (target.value) await withTimeout(wv.executeJavaScript(`(function(){const e=document.activeElement;if(e&&e.blur&&!e.form)e.blur()})()`), 2000, null);
                         if (commandLooksLikeYouTubeComment && action.value.trim()) youtubeCommentFilled = true;
                       }
@@ -3335,6 +3390,30 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       }
                       } // fim do if(!cancelled) — freio de segurança
                     }
+                  } else if (action.type === 'drag' && wcId != null) {
+                    const vp = await withTimeout(wv.executeJavaScript('({w: innerWidth, h: innerHeight})') as Promise<{ w: number; h: number }>, 1500, { w: wv.clientWidth, h: wv.clientHeight });
+                    const at = (x?: number, y?: number) => x == null || y == null ? undefined : mapShotPointToViewport(x, y, modelShot, { width: vp.w, height: vp.h });
+                    const spot = async (ref?: number, text?: string) => {
+                      if (ref == null && text) {
+                        const c: any = await withTimeout(wv.executeJavaScript(inPage(findTextTarget, text)), 3000, null);
+                        return c && typeof c.x === 'number' ? { x: c.x as number, y: c.y as number } : undefined;
+                      }
+                      const e = ref == null ? undefined : observation.interactive_elements.find(e => e.id === ref);
+                      const v = e?.backendNodeId != null ? await window.electronAPI?.verifyClick?.(wcId, e.backendNodeId).catch(() => null) : null;
+                      return e ? { x: v?.x ?? e.x, y: v?.y ?? e.y } : undefined;
+                    };
+                    const from = await spot(action.ref, action.text) ?? at(action.x, action.y);
+                    const to = await spot(action.to_ref, action.to_text) ?? at(action.to_x, action.to_y)
+                      ?? (from && (action.dx != null || action.dy != null) ? { x: from.x + (action.dx || 0), y: from.y + (action.dy || 0) } : undefined);
+                    // Perto da borda a página rola sozinha durante o arraste e o alvo foge: centraliza antes.
+                    if (from && to && [from, to].some(p => p.y < 70 || p.y > vp.h - 70)) {
+                      const moved = await withTimeout(wv.executeJavaScript(`(function(){const a=scrollY;scrollBy({top:${Math.round((from.y + to.y) / 2 - vp.h / 2)},behavior:'instant'});return scrollY-a})()`) as Promise<number>, 1500, 0);
+                      from.y -= moved; to.y -= moved;
+                    }
+                    // Soltar na lixeira também apaga: mesma confirmação do clique.
+                    const dropOn = action.to_text || observation.interactive_elements.find(e => e.id === action.to_ref)?.text;
+                    const stop = from && to && dropOn ? await gateRisk(classifyRisk('click_text', dropOn)) : null;
+                    toolResult = stop ? stop : !from || !to ? { success: false, error: `drag: could not find where to ${from ? 'drop' : 'start'} on the page` } : await window.electronAPI?.realDrag?.(wcId, from, to);
                   } else if (action.type === 'click_at' && wcId != null) {
                     // The model answers in SCREENSHOT pixels (stated in the prompt); map them onto
                     // the live viewport (measured now — the window may have been resized) and clamp
@@ -3352,7 +3431,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     // Same point that will be clicked — checking anywhere else defeats the gate.
                     const lblAt = await withTimeout(wv.executeJavaScript(`(function(x,y){try{const e=document.elementFromPoint(x,y);if(!e)return '';const t=e.closest('a,button,[role=button],[role=link]')||e;return (t.innerText||t.textContent||t.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,80);}catch(_){return '';}})(${cx},${cy})`), 3000, '');
                     const cancelAt = await gateRisk(riskForAction(action as any, { text: String(lblAt || '') }));
-                    toolResult = cancelAt ?? await window.electronAPI?.realClick?.(wcId, cx, cy);
+                    toolResult = cancelAt ?? await window.electronAPI?.realClick?.(wcId, cx, cy, undefined, action.how);
                   } else if (action.type === 'click_text' && wcId != null) {
                     // FREIO DE SEGURANÇA: confirma antes de clicar em pagamento/exclusão.
                     const riskT = classifyRisk('click_text', action.text);
@@ -3368,11 +3447,14 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     }
                     if (!cancelledT) {
                     // Find coords via JS, then click via real input
+                    let chosen: any;
                     const coords = await withTimeout(wv.executeJavaScript(inPage(findTextTarget, action.text, action.nth)), 8000, null) as any;
                     if (coords?.negated) {
                       toolResult = { success: false, error: `Only negated match found for "${action.text}" (found: "${coords.text}"). Use click_ref with the exact element ref instead.` };
+                    } else if (!action.how && (coords?.missing || coords?.tag === 'SELECT') && (chosen = await withTimeout(wv.executeJavaScript(chooseInList(action.text)), 3000, null))?.ok) {
+                      toolResult = { success: true, info: { chosen: chosen.now } };
                     } else if (coords && typeof coords.x === 'number') {
-                      const r = await window.electronAPI?.realClick?.(wcId, coords.x, coords.y);
+                      const r = await window.electronAPI?.realClick?.(wcId, coords.x, coords.y, undefined, action.how);
                       toolResult = { success: true, info: { ...coords, ...r } };
                     } else {
                       toolResult = { success: false, error: `No element with text: ${action.text}${action.nth ? ` (nth=${action.nth})` : ''}${coords?.menu?.length ? `. The open menu has: ${coords.menu.join(', ')}` : ''}` };
@@ -4374,7 +4456,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     const beforeCount = observation.interactive_elements.length;
                     const afterCount = afterObservation.interactive_elements.length;
                     let extraTries = 0;
-                    while (extraTries < 2 && !isHungObservation(afterObservation) && (afterCount < 8 || (beforeCount > 20 && afterCount < beforeCount * 0.4))) {
+                    while (extraTries < 2 && !isHungObservation(afterObservation) && ((afterCount < 8 && afterObservation.url !== simplePage) || (beforeCount > 20 && afterCount < beforeCount * 0.4))) {
                       await new Promise(r => setTimeout(r, 2000));
                       afterObservation = await observeFast(wv, observeTimeoutMs);
                       rememberObservedSite(afterObservation);
@@ -4391,6 +4473,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   // virar macro reexecutável sem IA se o run terminar em sucesso.
                   // Clique "bem-sucedido" SEM efeito visível é flail (ex.: wrapper do
                   // botão Assets do GitHub) — não entra na receita.
+                  if (action.type === 'drag' || ('how' in action && action.how)) canReplay = false;
                   if (toolResult?.success) {
                     const isClick = action.type === 'click_ref' || action.type === 'click_text' || action.type === 'click_at';
                     if (!isClick || hadVisibleEffect) {

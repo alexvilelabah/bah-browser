@@ -3,6 +3,7 @@
 // (cross-origin, OOPIF) por sessão CDP "achatada" (Target.setAutoAttach flatten). Coordenadas devolvidas
 // sempre na viewport da página (OOPIF: + posição do <iframe>), pra clicar/digitar como qualquer elemento.
 // Regras puras (nome, chave, caixa, filtro de extensão) em src/shared/frames.ts.
+import { setPageControl } from '../shared/page-control';
 import { ipcMain, webContents, type WebContents } from 'electron';
 import { MAX_FRAMES, boxFromQuad, childFrames, frameLabel, isExtensionFrameUrl, parseFrameKey } from '../shared/frames';
 
@@ -67,6 +68,8 @@ export function setupFrames(ensureDebugger: (wc: WebContents, id: number) => Pro
     try {
       const objectId = (await wc.debugger.sendCommand('DOM.resolveNode', { backendNodeId: id }, s.sid) as any)?.object?.objectId;
       if (!objectId) return { ok: false, error: 'field is gone — re-observe the page' };
+      const c = (await wc.debugger.sendCommand('Runtime.callFunctionOn', { objectId, functionDeclaration: `function(v){return (${setPageControl.toString()})(this,v)}`, arguments: [{ value: String(value) }], returnByValue: true }, s.sid) as any)?.result?.value;
+      if (c?.handled) return c.ok ? { ok: true, value, now: c.now } : { ok: false, error: c.hint ? c.hint : c.options ? `"${value}" is not in the list. Options: ${c.options.join(' | ')}` : `the field did not accept "${value}"` };
       const fn = `function(v){
         try{ this.scrollIntoView({block:'center'}); }catch(e){}
         try{ this.focus(); }catch(e){}

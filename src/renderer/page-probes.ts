@@ -2,11 +2,16 @@
 
 export const inPage = (fn: (...args: any[]) => unknown, ...args: unknown[]): string => `(${fn.toString()})(${args.map(a => JSON.stringify(a ?? null)).join(',')})`;
 
-export type BareField = { x: number; y: number; name: string; value: string };
+import { setPageControl, type ControlResult } from '../shared/page-control';
+
+export type BareField = { x: number; y: number; name: string; value: string; options?: string[] };
 
 /** Campos da tela com o texto escrito ao lado deles: "Position (2 of 3)" = segunda caixinha da linha Position. */
 export function readFieldNames(): BareField[] {
-  const FIELDS = 'input,textarea,select';
+  const FIELDS = 'input,textarea,select,[contenteditable=""],[contenteditable="true"]';
+  // O número que está no campo só vai para a IA em editor (página com área de desenho), para ela conferir o que fez.
+  // Num site comum pode ser um código de segurança ou de verificação que a pessoa digitou.
+  const editor = Array.from(document.querySelectorAll('canvas')).some(c => c.clientWidth * c.clientHeight > innerWidth * innerHeight / 4);
   const seen = (e: Element) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight; };
   const fields = Array.from(document.querySelectorAll<HTMLInputElement>(FIELDS))
     .filter(e => e.type !== 'hidden' && e.type !== 'password' && seen(e)).slice(0, 300)
@@ -20,21 +25,63 @@ export function readFieldNames(): BareField[] {
         let before = '', after = '';
         for (let n = texts.nextNode(); n; n = texts.nextNode()) {
           const t = (n.nodeValue || '').replace(/\s+/g, ' ').trim();
-          if (!t || n.parentElement!.closest('select,textarea,button,script,style') || !seen(n.parentElement!)) continue;
+          if (!t || e.contains(n) || n.parentElement!.closest('select,textarea,button,script,style') || !seen(n.parentElement!)) continue;
           if (e.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING) before = t; else after = after || t;
         }
         name = tick ? after || before : before || after;
       }
+      // Editor de texto sem nome: o começo do que está escrito nele diz qual é.
+      if (!name && e.isContentEditable) name = `text: ${(e.innerText || '(empty)').replace(/\s+/g, ' ').trim()}`;
       const r = e.getBoundingClientRect(), v = String(e.value || '').trim();
-      // O número que está no campo ajuda a IA a conferir o que fez. Dado de cartão ou código, nunca.
-      const number = !tick && /^-?\d{1,6}([.,]\d{1,4})?\s*[°%a-z]{0,3}$/i.test(v) && !/^(cc-|one-time)/.test(e.autocomplete || '');
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), name: name.slice(0, 40), value: number ? v : '', row };
-    }).filter(f => f.name);
+      const number = editor && !tick && /^-?\d{1,6}([.,]\d{1,4})?\s*[°%a-z]{0,3}$/i.test(v) && !/^(cc-|one-time)/.test(e.autocomplete || '');
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), name: name.slice(0, 40), value: number ? v : '', row,
+        options: e.tagName === 'SELECT' ? Array.from((e as unknown as HTMLSelectElement).options).slice(0, 15).map(o => `${o.selected ? '*' : ''}${o.text.replace(/\s+/g, ' ').trim().slice(0, 30)}`) : undefined };
+    }).filter(f => f.name || f.options);
   return fields.map(f => {
     const same = fields.filter(g => g.row === f.row && g.name === f.name);
-    return { x: f.x, y: f.y, value: f.value, name: same.length > 1 ? `${f.name} (${same.indexOf(f) + 1} of ${same.length})` : f.name };
+    return { x: f.x, y: f.y, value: f.value, options: f.options, name: same.length > 1 && f.name ? `${f.name} (${same.indexOf(f) + 1} of ${same.length})` : f.name };
   });
 }
+
+export type ClickSpot = { x: number; y: number; w: number; h: number; name: string };
+
+/** Coisas de clicar que o site fez com <div> comum (cursor de mãozinha): não têm papel na árvore da página e a IA não as via. */
+export function readClickSpots(): ClickSpot[] {
+  const REAL = 'a[href],button,input,select,textarea,label,summary,[role=button],[role=link],[role=checkbox],[role=switch],[role=tab],[role=menuitem],[role=option],[role=combobox],[role=slider],[contenteditable=true]';
+  const hand = (e: Element | null) => !!e && getComputedStyle(e).cursor === 'pointer';
+  const out: ClickSpot[] = [];
+  // A página e os quadros dela do mesmo site (os de outro site o navegador não deixa ler).
+  const places = [{ doc: document, left: 0, top: 0 }];
+  for (const f of Array.from(document.querySelectorAll('iframe')).slice(0, 8)) {
+    try { const b = f.getBoundingClientRect(); if (f.contentDocument?.body && b.width > 40 && b.height > 40) places.push({ doc: f.contentDocument, left: b.left + f.clientLeft, top: b.top + f.clientTop }); } catch { /* outro site */ }
+  }
+  const all = places.flatMap(p => Array.from(p.doc.body.querySelectorAll<HTMLElement>('*')).slice(0, 4000).map(e => ({ e, p })));
+  for (const { e, p: place } of all) {
+    if (out.length >= 25) break;
+    const b = e.getBoundingClientRect(), r = new DOMRect(b.x + place.left, b.y + place.top, b.width, b.height);
+    if (r.width < 8 || r.height < 8 || r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth || r.width * r.height > innerWidth * innerHeight / 3) continue;
+    if (!(hand(e) && !hand(e.parentElement)) && e.getAttribute('draggable') !== 'true' || e.closest(REAL) || e.querySelector(REAL)) continue;
+    const clean = (s: string | null | undefined) => (s || '').replace(/\s+/g, ' ').trim();
+    const img = e.querySelector('img[alt]');
+    let name = clean(e.innerText) || clean(e.getAttribute('aria-label')) || clean(e.title) || clean(img?.getAttribute('alt'));
+    // Sem texto (chavinha, ícone): o que está escrito logo antes dela na mesma linha.
+    for (let p = e.parentElement, up = 0; !name && p && p !== place.doc.body && up < 3; p = p.parentElement, up++) {
+      const texts = place.doc.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      for (let n = texts.nextNode(); n; n = texts.nextNode()) if (e.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_PRECEDING) name = clean(n.nodeValue) || name;
+    }
+    out.push({ x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), w: Math.round(r.width), h: Math.round(r.height), name: name.slice(0, 80) });
+  }
+  return out;
+}
+
+/** "Clicar no texto X" quando X é opção de uma lista suspensa: escolhe na lista. */
+export const chooseInList = (text: string): string => `(function(t){
+  var set=${setPageControl.toString()};
+  var lists=[].filter.call(document.querySelectorAll('select'),function(s){var r=s.getBoundingClientRect();return r.width>0&&r.height>0&&!s.disabled});
+  var here=document.activeElement;lists.sort(function(a,b){return (b===here)-(a===here)});
+  for(var i=0;i<lists.length;i++){var r=set(lists[i],t);if(r.ok)return r}
+  return null})(${JSON.stringify(text)})`;
+export type { ControlResult };
 
 export type TextTarget = { x: number; y: number; text: string; tag: string } | { negated: true; text: string } | { missing: true; menu: string[] };
 
@@ -48,12 +95,15 @@ export function findTextTarget(text: string, nth: number | null): TextTarget | n
   const score = (l: string) => { l = l.toLowerCase(); return !l.includes(needle) ? 999 : NEG.some(n => l.includes(n + needle)) ? NEG_SCORE : l === needle ? 0 : 5; };
   const hovered = Array.from(document.querySelectorAll('body :hover')).filter(h => h.clientWidth * h.clientHeight < innerWidth * innerHeight / 4);
   const inMenu = (e: Element) => hovered.some(h => h.contains(e)) || !!e.closest('[role=menu],[role=listbox],[role=dialog]');
-  const sel = 'a,button,[role=button],[role=link],input,textarea,select,[contenteditable="true"],[role=textbox],[tabindex]:not([tabindex="-1"]),span,div,p';
+  const sel = 'a,button,[role=button],[role=link],input,textarea,select,[contenteditable="true"],[role=textbox],[tabindex]:not([tabindex="-1"]),span,div,p,li,td,th,dt,dd,section,article';
   const els = Array.from(document.querySelectorAll(sel)).filter(e => {
     const r = e.getBoundingClientRect(), s = getComputedStyle(e);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && s.pointerEvents !== 'none' && r.top < innerHeight && r.bottom > 0;
   });
-  const found = els.map(e => ({ e, l: label(e) })).filter(c => c.l.toLowerCase().includes(needle)).map(c => ({ ...c, s: score(c.l), m: inMenu(c.e) ? 0 : 1 }))
+  const all = els.map(e => ({ e, l: label(e) })).filter(c => c.l.toLowerCase().includes(needle));
+  // Caixas (linha de lista, célula, seção) só valem pelo texto escrito direto nelas: o meio de uma caixa grande é outra coisa.
+  const own = (e: Element) => Array.from(e.childNodes).filter(n => n.nodeType === 3).map(n => n.nodeValue).join(' ').replace(/\s+/g, ' ').toLowerCase().includes(needle);
+  const found = all.filter(c => !/^(LI|TD|TH|DT|DD|SECTION|ARTICLE)$/.test(c.e.tagName) || own(c.e)).map(c => ({ ...c, s: score(c.l), m: inMenu(c.e) ? 0 : 1 }))
     .sort((a, b) => a.s - b.s || a.m - b.m || a.l.length - b.l.length);
   // nth conta LUGARES diferentes: o <div> e o <span> do mesmo botão são um só.
   const spots: { target: Element; l: string; s: number; x: number; y: number }[] = [];

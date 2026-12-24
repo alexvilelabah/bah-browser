@@ -191,8 +191,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('input:clicked', listener);
     return () => ipcRenderer.removeListener('input:clicked', listener);
   },
-  realClick: (wcId: number, x: number, y: number, backendNodeId?: number) =>
-    ipcRenderer.invoke('input:click', wcId, x, y, backendNodeId),
+  realClick: (wcId: number, x: number, y: number, backendNodeId?: number, how?: 'double' | 'right' | 'hover') =>
+    ipcRenderer.invoke('input:click', wcId, x, y, backendNodeId, how),
   realType: (wcId: number, text: string) =>
     ipcRenderer.invoke('input:type', wcId, text),
   abortTyping: () => ipcRenderer.invoke('input:type-abort'),
@@ -208,6 +208,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('cdp:axtree', wcId),
   getNodeCoords: (wcId: number, backendNodeIds: number[]) =>
     ipcRenderer.invoke('cdp:node-coords', wcId, backendNodeIds),
+  setControl: (wcId: number, backendNodeId: number, value: string) => ipcRenderer.invoke('cdp:set-control', wcId, backendNodeId, value),
+  realDrag: (wcId: number, from: { x: number; y: number }, to: { x: number; y: number }) => ipcRenderer.invoke('input:drag', wcId, from, to),
   verifyClick: (wcId: number, backendNodeId: number) =>
     ipcRenderer.invoke('cdp:verify-click', wcId, backendNodeId),
   fillNode: (wcId: number, backendNodeId: number, value: string) =>
