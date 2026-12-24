@@ -186,6 +186,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openExtensionStore: () => ipcRenderer.invoke('extensions:open-store'),
   openExtensionOptions: (extId: string) => ipcRenderer.invoke('extensions:open-options', extId),
   // Real OS-level input
+  onAgentClicked: (cb: (p: { wcId: number; x: number; y: number }) => void) => {
+    const listener = (_e: any, p: any) => cb(p);
+    ipcRenderer.on('input:clicked', listener);
+    return () => ipcRenderer.removeListener('input:clicked', listener);
+  },
   realClick: (wcId: number, x: number, y: number, backendNodeId?: number) =>
     ipcRenderer.invoke('input:click', wcId, x, y, backendNodeId),
   realType: (wcId: number, text: string) =>

@@ -181,6 +181,7 @@ declare global {
       cancelVideoDownload?: (id: string) => Promise<any>;
       retryVideoDownload?: (id: string) => Promise<any>;
       onTorrentEvent?: (cb: (info: any) => void) => (() => void);
+      onAgentClicked?: (cb: (p: { wcId: number; x: number; y: number }) => void) => () => void;
       realClick?: (wcId: number, x: number, y: number, backendNodeId?: number) => Promise<any>;
       realType?: (wcId: number, text: string) => Promise<any>;
       abortTyping?: () => Promise<any>;
@@ -453,11 +454,19 @@ export default function App() {
     setTimeout(() => { try { wv?.executeJavaScript(VCUT_RELEASE_JS, false); } catch {} }, 250);
   }, [store.activeTabId]);
 
-  const addRipple = useCallback((x: number, y: number) => {
+  /** Marca do clique da IA. x,y = pixels da aba (zoom já contado); aba que não está à vista não tem marca. */
+  const markClick = useCallback((wv: Element | undefined, x: number, y: number) => {
+    const page = wv?.getBoundingClientRect(), layer = document.querySelector('.agent-overlay')?.getBoundingClientRect();
+    if (!page?.width || !layer) return;
     const id = ++rippleId.current;
-    setRipples(prev => [...prev, { id, x, y }]);
+    // A camada da marca já começa onde a página começa: somar a posição da página na janela contava as barras duas vezes.
+    setRipples(prev => [...prev, { id, x: page.left - layer.left + x, y: page.top - layer.top + y }]);
     setTimeout(() => setRipples(prev => prev.filter(r => r.id !== id)), 1100);
   }, []);
+  useEffect(() => window.electronAPI?.onAgentClicked?.(({ wcId, x, y }) => {
+    const wv = [...webviewRefs.current.values()].find((w: any) => { try { return w.getWebContentsId() === wcId; } catch { return false; } });
+    markClick(wv as unknown as Element | undefined, x, y);
+  }), [markClick]);
 
   const [adblockOn, setAdblockOn] = useState(true);
   const [adblockActive, setAdblockActive] = useState(true);
@@ -1450,66 +1459,72 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
   // aba em SEGUNDO PLANO no Google (Bing de fallback), raspa os snippets dos
   // resultados, manda pro modelo sintetizar e devolve a resposta + fontes pro
   // PAINEL onde o usuário digita. A aba dele não muda; ele não "lê a página".
-  const runWebResearch = useCallback(async (query: string): Promise<{ answer: string; sources: Array<{ title: string; url: string }>; isError?: boolean }> => {
-    const q = (query || '').trim();
-    if (!q) return { answer: 'Empty question.', sources: [], isError: true };
-    // Aba OCULTA: carrega e raspa "por baixo dos panos" — nunca aparece na barra de
-    // abas nem rouba o foco do usuário (ele continua exatamente onde estava).
+  /** Abre `url` numa aba que ninguém vê, roda `js` até a página ter o que se quer (`ready`) e fecha. */
+  const readHidden = useCallback(async <T,>(url: string, js: string, ready: (r: T, ms: number) => boolean, maxMs = 7000): Promise<T | null> => {
     // Perguntou numa aba anônima: a busca escondida também é anônima (não cai na conta do Google
     // do perfil normal nem deixa cookie lá).
-    const bgId = store.addHiddenTab(`https://www.google.com/search?q=${encodeURIComponent(q)}&${googleLocaleParams()}`, opensIncognito('from-tab', aiOnIncognito()));
-    const scrape = async (wv: Electron.WebviewTag) => {
-      await waitForWebviewSettled(wv, '');
-      await waitForSettle(wv, { maxMs: 4500, minMs: 300 });
-      let r: Array<{ title: string; snippet: string; url: string }> = [];
-      try { r = await raceTimeout(wv.executeJavaScript(SEARCH_EXTRACTOR_JS, false), 9000, [] as any); } catch {}
-      return (r || []).filter(x => x && x.title && x.url).slice(0, 6);
-    };
+    const id = store.addHiddenTab(url, opensIncognito('from-tab', aiOnIncognito()));
+    const t0 = Date.now();
+    let last: T | null = null, seen = '';
     try {
-      let waited = 0;
-      let bgWv = webviewRefs.current.get(bgId) as Electron.WebviewTag | undefined;
-      while (waited < 6000 && !bgWv) { await new Promise(r => setTimeout(r, 150)); waited += 150; bgWv = webviewRefs.current.get(bgId) as any; }
-      if (!bgWv) return { answer: 'Could not open the search right now.', sources: [], isError: true };
-      // Buscador pediu verificação (anti-robô)? É a causa MAIS comum de zero resultados —
-      // dizer só "não achei nada" esconde isso e a pessoa fica sem saída. Tem que checar a
-      // página ATUAL, ANTES de trocar pro Bing (senão olharíamos a página errada).
-      const looksBlocked = async () => {
-        try {
-          return await raceTimeout(bgWv!.executeJavaScript(
-            `/sorry\\/|unusual traffic|tr[aá]fego incomum|not a robot|n[aã]o sou um rob[oô]|captcha/i.test(location.href + ' ' + (document.body ? document.body.innerText.slice(0,2000) : ''))`,
-            false,
-          ), 3000, false);
-        } catch { return false; }
-      };
-      let results = await scrape(bgWv);
-      let blocked = false;
-      if (results.length < 2) {   // Google não rendeu → checa bloqueio e tenta Bing
-        blocked = await looksBlocked();
-        try { await bgWv.loadURL(`https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=${bingLocale()}`); } catch {}
-        results = await scrape(bgWv);
-        if (results.length === 0 && !blocked) blocked = await looksBlocked();
+      while (Date.now() - t0 < maxMs) {
+        await new Promise(res => setTimeout(res, 120));
+        const wv = webviewRefs.current.get(id) as Electron.WebviewTag | undefined;
+        let now: T | null = null;
+        try { if (wv) now = await raceTimeout(wv.executeJavaScript(js, false), 3000, null as any); } catch {}   // ainda carregando
+        if (!now) continue;
+        last = now;
+        // Duas leituras iguais = a página parou de mudar.
+        const same = JSON.stringify(now);
+        if (ready(now, Date.now() - t0) && same === seen) break;
+        seen = same;
       }
-      if (results.length === 0) {
-        return {
-          answer: blocked
-            ? 'The search engine asked for a "confirm you are human" check, so I could not read the results. Open a normal search tab, solve it once, and try again.'
-            : 'I did not find useful results for this search right now. Could you rephrase?',
-          sources: [],
-          isError: true,
-        };
-      }
-      const snippetsBlock = results.map((x, i) => `[${i + 1}] ${x.title}\n${x.snippet || ''}\n(${x.url})`).join('\n\n');
-      const prompt = `Pergunta do usuário: "${q}"\n\nResultados de busca da web (de HOJE):\n${snippetsBlock}\n\nResponda à pergunta de forma DIRETA e útil em ${uiLangName()}, usando SOMENTE estes resultados. Cite as fontes pelo nome do site entre parênteses (ex.: (Wikipedia)). Seja conciso: no máximo ~6 linhas ou uma lista curta. Se os resultados não responderem com clareza, diga o que dá pra concluir. NÃO escreva nenhuma linha [[ACTION:]].`;
-      const r = await window.electronAPI?.aiChat(prompt, '', true, store.localSettings.enabled);   // stateless: não polui o histórico
-      const ok = (r?.response || '').trim();
-      // Falha da IA na síntese NÃO pode se disfarçar de resposta: vira aviso vermelho com
-      // dica (era o caso em que a pessoa via o status ciclando e nunca um resultado claro).
-      const answer = ok || (r?.error ? `Error summarizing: ${r.error}` : 'Could not summarize the results.');
-      return { answer, sources: results.map(x => ({ title: x.title, url: x.url })), isError: !ok };
+      return last;
     } finally {
-      try { store.closeTab(bgId); } catch {}   // remove a aba oculta (nunca foi vista)
+      try { store.closeTab(id); } catch {}
     }
   }, [store]);
+
+  /** Busca escondida: o texto do topo (onde vem a resposta pronta) e os resultados. Google, senão Bing. */
+  const lookUp = useCallback(async (q: string): Promise<{ top: string; results: SearchHit[]; blocked: boolean }> => {
+    type Page = { top: string; results: SearchHit[]; blocked: boolean; done: boolean };
+    // Com resposta pronta no topo (cotação, clima) o Google às vezes manda só 1 ou 2 resultados: página completa basta.
+    const enough = (p: Page, ms: number) => p.blocked || p.results.length >= 3 || (p.done && (p.results.length > 0 || ms > 2500));
+    let blocked = false;
+    for (const url of [
+      `https://www.google.com/search?q=${encodeURIComponent(q)}&${googleLocaleParams()}`,
+      `https://www.bing.com/search?q=${encodeURIComponent(q)}&setlang=${bingLocale()}`,
+    ]) {
+      const p = await readHidden<Page>(url, SEARCH_EXTRACTOR_JS, enough);
+      if (p?.results.length) return { ...p, blocked: false };
+      blocked = blocked || !!p?.blocked;
+    }
+    return { top: '', results: [], blocked };
+  }, [readHidden]);
+
+  const runWebResearch = useCallback(async (query: string): Promise<{ answer: string; sources: Array<{ title: string; url: string; site?: string }>; isError?: boolean }> => {
+    const q = (query || '').trim();
+    if (!q) return { answer: 'Empty question.', sources: [], isError: true };
+    const { top, results, blocked } = await lookUp(q);
+    if (results.length === 0) {
+      // Buscador pediu verificação (anti-robô)? Dizer só "não achei nada" esconde isso e a pessoa fica sem saída.
+      return {
+        answer: blocked
+          ? 'The search engine asked for a "confirm you are human" check, so I could not read the results. Open a normal search tab, solve it once, and try again.'
+          : 'I did not find useful results for this search right now. Could you rephrase?',
+        sources: [],
+        isError: true,
+      };
+    }
+    const snippetsBlock = results.map((x, i) => `[${i + 1}] ${x.title}\n${x.snippet || ''}\n(${x.site})`).join('\n\n');
+    const prompt = `Pergunta do usuário: "${q}"\n\nResultados de busca da web (de HOJE):\n${snippetsBlock}\n\nTopo da página de resultados (a resposta pronta costuma estar aqui):\n${top.slice(0, 1800)}\n\nResponda à pergunta de forma DIRETA e útil em ${uiLangName()}, usando SOMENTE estes resultados. Cite as fontes pelo nome do site entre parênteses (ex.: (Wikipedia)). Seja conciso: no máximo ~6 linhas ou uma lista curta. Se os resultados não responderem com clareza, diga o que dá pra concluir. NÃO escreva nenhuma linha [[ACTION:]].`;
+    const r = await window.electronAPI?.aiChat(prompt, '', true, store.localSettings.enabled);   // stateless: não polui o histórico
+    const ok = (r?.response || '').trim();
+    // Falha da IA na síntese NÃO pode se disfarçar de resposta: vira aviso vermelho com
+    // dica (era o caso em que a pessoa via o status ciclando e nunca um resultado claro).
+    const answer = ok || (r?.error ? `Error summarizing: ${r.error}` : 'Could not summarize the results.');
+    return { answer, sources: results.filter(x => x.site).map(x => ({ title: x.title, url: x.url, site: x.site })), isError: !ok };
+  }, [lookUp, store.localSettings.enabled]);
 
   // ── VITRINE DE NOVIDADES (placeholder dinâmico) ────────────────────────────
   // Puxa manchetes recentes pra ciclar no placeholder da caixa. Reusa o vertical de
@@ -3195,15 +3210,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     }
                   }
                   setAgentVisual('acting');
-                  const wvEl = (wv as any) as HTMLElement;
-                  const wvRect = wvEl?.getBoundingClientRect?.();
-                  const offX = wvRect?.left ?? 0;
-                  const offY = wvRect?.top ?? 0;
-                  if (action.type === 'click_at') addRipple(offX + action.x, offY + action.y);
-                  else if (action.type === 'click_ref' || action.type === 'fill_ref') {
-                    const target = observation.interactive_elements.find(e => e.id === action.ref);
-                    if (target) addRipple(offX + target.x, offY + target.y);
-                  }
                   // Real OS-level input via main process (Comet-style)
                   const wcId = (wv as any).getWebContentsId?.();
                   let toolResult: any;
@@ -3294,7 +3300,8 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                               { success: false, error: `click_text timed out — page scripts are unresponsive. Re-observe or navigate elsewhere.` })
                           : target.frameNode?.key.startsWith('oopif:')
                             // Iframe de OUTRO processo: sendInputEvent para no <iframe>; clica pela sessão CDP do frame.
-                            ? await window.electronAPI?.frameClick?.(wcId, target.frameNode.key, target.frameNode.id)
+                            ? (markClick(wv as unknown as Element, target.x * (wv.getZoomFactor?.() || 1), target.y * (wv.getZoomFactor?.() || 1)),
+                              await window.electronAPI?.frameClick?.(wcId, target.frameNode.key, target.frameNode.id))
                             : await window.electronAPI?.realClick?.(wcId, clickX, clickY, target.backendNodeId);
                       }
                       if (action.type === 'fill_ref' && target.frameNode) {
@@ -3372,7 +3379,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     if (coords?.negated) {
                       toolResult = { success: false, error: `Only negated match found for "${action.text}" (found: "${coords.text}"). Use click_ref with the exact element ref instead.` };
                     } else if (coords && typeof coords.x === 'number') {
-                      addRipple(offX + coords.x, offY + coords.y);
                       const r = await window.electronAPI?.realClick?.(wcId, coords.x, coords.y);
                       toolResult = { success: true, info: { ...coords, ...r } };
                     } else {
@@ -5250,35 +5256,56 @@ const NEWS_EXTRACTOR_JS = `(function(){
 // ── Extrator de RESULTADOS de busca (Pesquisa Rápida estilo Perplexity) ──
 // Raspa título + snippet + url dos resultados orgânicos do Google E do Bing
 // (Google: <a><h3>; Bing: <h2><a>) → o modelo sintetiza a resposta no painel.
+type SearchHit = { title: string; snippet: string; url: string; site: string };
+// Página de resultados → { top, results, blocked, done }. Google e Bing embrulham os links dos resultados num
+// endereço DELES (google.com/goto?url=…, bing.com/ck/a?u=…): jogar fora "link do Google" zerava a busca. O
+// site de verdade sai do endereço escrito embaixo do título.
 const SEARCH_EXTRACTOR_JS = `(function(){
   try {
+    if (!document.body || location.href === 'about:blank') return null;
     var out = [], seen = {};
+    var line = function(s){ return String(s||'').replace(/\\s+/g,' ').trim(); };
+    var hostIn = function(s){ var m = String(s||'').match(/(?:https?:\\/\\/)?((?:[a-z0-9-]+\\.)+[a-z]{2,})(?=[\\/\\s›:?#]|$)/i); return m ? m[1].toLowerCase() : ''; };
     var heads = Array.prototype.slice.call(document.querySelectorAll('h3, h2'));
-    for (var i=0;i<heads.length;i++){
-      var h = heads[i];
-      var title = (h.innerText||h.textContent||'').replace(/\\s+/g,' ').trim();
+    for (var i=0;i<heads.length && out.length<6;i++){
+      var h = heads[i], title = line(h.innerText||h.textContent);
       if (title.length < 8 || title.length > 180) continue;
-      var link = (h.querySelector && h.querySelector('a[href]')) || (h.closest && h.closest('a[href]'));
-      if (!link || !link.href || !/^https?:/.test(link.href)) continue;
-      var href = link.href, host='';
-      try { host = new URL(href).hostname; } catch(e){ continue; }
-      if (/(^|\\.)google\\.|gstatic|googleusercontent|(^|\\.)bing\\.com|go\\.microsoft|microsofttranslator/.test(host)) continue;
-      var key = href.split('#')[0];
+      var link = h.querySelector('a[href]') || h.closest('a[href]');
+      if (!link || !/^https?:/.test(link.href)) continue;
+      var u = new URL(link.href), href = link.href, site = u.hostname;
+      var wrapped = /(^|\\.)google\\./.test(site) && /^\\/(goto|url)$/.test(u.pathname) || /(^|\\.)bing\\.com$/.test(site) && /^\\/ck\\//.test(u.pathname);
+      if (!wrapped && /(^|\\.)google\\.|gstatic|googleusercontent|(^|\\.)bing\\.com|go\\.microsoft|microsofttranslator/.test(site)) continue;
+      var c = link.closest('.b_algo'), best = '';
+      if (!c) { c = link; for (var k=0;k<5 && c.parentElement;k++) c = c.parentElement; }
+      if (wrapped) {
+        var real = u.searchParams.get('q') || u.searchParams.get('url') || '';
+        try { var b = (u.searchParams.get('u')||'').replace(/^a1/,'').replace(/-/g,'+').replace(/_/g,'/'); if (b) real = atob(b); } catch(e){}
+        if (/^https?:/.test(real)) { href = real; site = new URL(real).hostname; }
+        else {
+          var cite = link.querySelector('cite'), up = link;
+          for (var n=0;n<5 && !cite && up;n++) { up = up.parentElement; cite = up && up.querySelector('cite'); }
+          site = hostIn(cite && cite.textContent);
+        }
+      }
+      var key = (site + ' ' + title).toLowerCase();
       if (seen[key]) continue;
-      // container do resultado: sobe alguns níveis e pega o maior bloco de texto != título
-      var c = link, best = '';
-      for (var k=0;k<5 && c.parentElement;k++) c = c.parentElement;
-      var nodes = Array.prototype.slice.call(c.querySelectorAll('div,span,p'));
+      // o maior bloco de texto do resultado que não seja o título
+      var nodes = c.querySelectorAll('div,span,p');
       for (var j=0;j<nodes.length;j++){
-        var t = (nodes[j].innerText||'').replace(/\\s+/g,' ').trim();
+        var t = line(nodes[j].innerText);
         if (t.length > best.length && t.length >= 40 && t.indexOf(title.slice(0,16)) === -1) best = t;
       }
       seen[key] = 1;
-      out.push({ title: title.slice(0,160), snippet: best.slice(0,300), url: href });
-      if (out.length >= 6) break;
+      out.push({ title: title.slice(0,160), snippet: best.slice(0,300), url: href, site: site.replace(/^www\\./,'') });
     }
-    return out;
-  } catch(e){ return []; }
+    // Topo: o quadro com a resposta (cotação, clima, "quem foi"). Sem as listas de escolher (todas as moedas…).
+    var skip = {};
+    document.querySelectorAll('option,[role=option]').forEach(function(o){ skip[line(o.textContent)] = 1; });
+    var box = document.querySelector('#center_col') || document.querySelector('#rcnt') || document.querySelector('#b_results') || document.body;
+    var top = String(box.innerText||'').split('\\n').map(line).filter(function(l){ return l && !skip[l]; }).join('\\n').slice(0,3000);
+    var blocked = !out.length && /sorry\\/|unusual traffic|tr[aá]fego incomum|not a robot|n[aã]o sou um rob[oô]|captcha/i.test(location.href + ' ' + document.body.innerText.slice(0,2000));
+    return { top: top, results: out, blocked: blocked, done: document.readyState === 'complete' };
+  } catch(e){ return null; }
 })()`;
 
 // ── Scanner de mídia direta (fallback do download): acha arquivos baixáveis no DOM ──

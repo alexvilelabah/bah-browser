@@ -45,7 +45,7 @@ interface ActionResult {
 type FeedData =
   | { kind: 'task'; text: string }
   | { kind: 'chat-user'; text: string; file?: string }
-  | { kind: 'chat-assistant'; text: string; suggestedCommand?: string; sources?: Array<{ title: string; url: string }>; localFailed?: boolean; thinking?: string; thinkSecs?: number }
+  | { kind: 'chat-assistant'; text: string; suggestedCommand?: string; sources?: Array<{ title: string; url: string; site?: string }>; localFailed?: boolean; thinking?: string; thinkSecs?: number }
   | { kind: 'event'; event: AgentProgressEvent }
   | { kind: 'media'; mediaKind: 'image' | 'audio' | 'video'; paths: string[]; dir: string; total: number; label: string }
   | { kind: 'step'; step: StepRecord }
@@ -168,7 +168,7 @@ interface Props {
   onSendChat: (message: string, docText?: string, streamId?: string, skipPageContext?: boolean) => Promise<{ reply: string; suggestedCommand?: string; isError?: boolean }>;
   /** isError: a pesquisa falhou (buscador pediu captcha, IA fora…) — vira aviso vermelho
    *  COM dica, e não uma "resposta" que disfarça a falha. */
-  onResearch: (query: string) => Promise<{ answer: string; sources: Array<{ title: string; url: string }>; isError?: boolean }>;
+  onResearch: (query: string) => Promise<{ answer: string; sources: Array<{ title: string; url: string; site?: string }>; isError?: boolean }>;
   /** Classifica o pedido por IA (com o contexto da aba) → agir/página/web/chat. null = falhou/indisponível (cai no fallback determinístico). */
   onClassify?: (msg: string) => Promise<'action' | 'page' | 'web' | 'chat' | null>;
   onFetchHeadlines?: (query: string) => Promise<string[]>;
@@ -2080,7 +2080,7 @@ function FeedRow({ item, onContinue, helpActive, onConfirmRisky, confirmActive, 
               <span className="chat-sources-label">{t('feed.sources')}</span>
               {item.sources.slice(0, 6).map((s, i) => (
                 <button key={i} className="chat-source" onClick={() => onOpenUrl(s.url)} title={`${s.title}\n${s.url}`}>
-                  {i + 1}. {hostOf(s.url)}
+                  {i + 1}. {s.site || hostOf(s.url)}
                 </button>
               ))}
             </div>

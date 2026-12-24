@@ -2141,9 +2141,12 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
         } catch { /* alvo sumiu/erro → cai no x,y recebido */ }
         return null;
       };
+      // x,y chegam em pixels da PÁGINA; o clique é em pixels da aba. Com zoom (Ctrl +) são diferentes, e
+      // sem converter o clique caía fora do botão.
+      const z = wc.getZoomFactor() || 1;
       // Humanizado: leve desvio do centro (±2px) + trajeto curto com easing + jitter.
-      const tx0 = Math.round(x + rnd(-2, 2));
-      const ty0 = Math.round(y + rnd(-2, 2));
+      const tx0 = Math.round(x * z + rnd(-2, 2));
+      const ty0 = Math.round(y * z + rnd(-2, 2));
       const sx = Math.max(0, Math.round(tx0 - rnd(40, 90)));
       const sy = Math.max(0, Math.round(ty0 - rnd(25, 60)));
       const steps = 4 + Math.floor(rnd(0, 3));
@@ -2154,10 +2157,12 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
       }
       // ÚLTIMO instante: re-resolve a posição (pega resize/scroll ocorrido no trajeto).
       const fresh = await resolveCenter();
-      const tx = fresh ? Math.round(fresh.x + rnd(-2, 2)) : tx0;
-      const ty = fresh ? Math.round(fresh.y + rnd(-2, 2)) : ty0;
+      const tx = fresh ? Math.round(fresh.x * z + rnd(-2, 2)) : tx0;
+      const ty = fresh ? Math.round(fresh.y * z + rnd(-2, 2)) : ty0;
       wc.sendInputEvent({ type: 'mouseMove', x: tx, y: ty } as any);
       await sleepMs(rnd(30, 70));
+      // A marca na tela sai daqui: a posição do clique de verdade, na hora dele.
+      try { mainWindow?.webContents.send('input:clicked', { wcId, x: tx, y: ty }); } catch {}
       wc.sendInputEvent({ type: 'mouseDown', x: tx, y: ty, button: 'left', clickCount: 1 } as any);
       await sleepMs(rnd(60, 130));
       wc.sendInputEvent({ type: 'mouseUp', x: tx, y: ty, button: 'left', clickCount: 1 } as any);
