@@ -44,7 +44,7 @@ import { Maker, waitingPage, type MakerDeps } from './maker-jobs';
 import MakerPanel, { MAKER_BAR } from './components/MakerPanel';
 import { onlyThisProduct } from '../shared/price-match';
 import { addressIn, homeIfNamed, newTabRequest, videoTabOrder, type TabRequest } from '../shared/tab-request';
-import { asksToBuild, asksToChange, asksToOpenCreation, asksToPause, asksToSave, asksToStop, creationIdOf, creationUrl } from '../shared/maker';
+import { asksToBuild, buildOrFind, mightAskToBuild, saysBuild, asksToChange, asksToOpenCreation, asksToPause, asksToSave, asksToStop, creationIdOf, creationUrl } from '../shared/maker';
 import { searchUrlFor, isNewTabPage, onSearchEngineChange, syncSearchEngineToMain } from './search-engine';
 import BookmarksBar from './components/BookmarksBar';
 import SiteIcon from './components/SiteIcon';
@@ -1319,6 +1319,13 @@ export default function App() {
     return musicRequest(name) ?? name;   // às vezes ela devolve o pedido inteiro: "toca uma música do…"
   };
 
+  /** "Quero um jogo de nave": criar um novo ou achar um pronto? Sem resposta rápida, segue como tarefa do navegador. */
+  const wantsItBuilt = async (msg: string): Promise<boolean> => {
+    const ask = window.electronAPI?.aiChat(buildOrFind(msg), '', true, store.localSettings.enabled, undefined, undefined, undefined, undefined, true);
+    const r: any = await Promise.race([Promise.resolve(ask).catch(() => null), new Promise(res => setTimeout(() => res(null), 15000))]);
+    return !!r && !r.error && saysBuild(r.response);
+  };
+
   /** O pedido é de criar, mudar ou abrir uma criação? Então resolve aqui, com a IA conectada. null = é outra coisa. */
   const handleMake = async (msg: string, heard = false): Promise<{ tabId: string; reply: string } | null> => {
     const tab = store.activeTab;
@@ -1356,7 +1363,7 @@ export default function App() {
       activeTabIdRef.current = tabId;
       return tabId;
     };
-    if (asksToBuild(msg)) {
+    if (asksToBuild(msg) || (mightAskToBuild(msg) && await wantsItBuilt(msg))) {
       const id = crypto.randomUUID();
       await window.electronAPI?.creationPut?.(id, waitingPage(t('make.tab')), false);
       const tabId = open(id);

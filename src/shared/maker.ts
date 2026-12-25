@@ -19,14 +19,15 @@ Rules
 - Write all texts in the language of the request. Keep the code compact: no long comments.
 - The person is waiting and watching. Plan in a few short lines at most (look, rules, list of parts) and start writing the document. Never draft code before the document itself.`;
 
-const START = String.raw`^\s*(?:(?:bah|por favor|please|agora|now|ent[aã]o|a[ií]|ok|eu quero que (?:voc[eê]|tu)|(?:voc[eê]|tu)\s+(?:pode|consegue)|can you|could you|puedes)[\s,:]+)*`;
-const VERB = String.raw`(?:cri[ae]r?|fa(?:z|zer|[cç]a)|mont[ae]r?|desenvolv[ae]r?|program(?:a|ar|e)|constr(?:[oó]i|ua|uir)|ger(?:a|ar|e)|make|build|create|code|write|crea|haz|construye|desarrolla|programa)`;
-const FOR_ME = String.raw`(?:\s+(?:me|pra mim|para mim|pra gente|a[ií]))?`;
+// O que vem antes do pedido, sobretudo falando: "oi, tá, então, eu queria que você…", "pode…", "vamos…".
+const START = String.raw`^\s*(?:(?:bah|oi|ol[aá]|ei|hey|hi|hello|hola|t[aá]|certo|beleza|bom|bem|agora|hoje|now|so|well|ent[aã]o|entonces|a[ií]|ok|okay|por favor|please|e|me|(?:eu\s+)?(?:quero|queria|gostaria|preciso)\s+que\s+(?:voc[eê]|vc|tu)(?:\s+me)?|(?:eu\s+)?(?:quero|queria|preciso)(?=\s+(?:criar|fazer|montar))|(?:(?:voc[eê]|vc|tu)\s+)?(?:pode|podes|poderia|podia|consegue|consegues|conseguiria)(?:\s+me)?|d[aá]\s+(?:pra|para)(?:\s+(?:voc[eê]|tu))?|vamos|vamo|bora|let['’]?s|can you|could you|would you|i\s+(?:want|need)\s+you\s+to|i['’]?d\s+like\s+you\s+to|(?:quiero|quisiera|necesito)\s+que(?:\s+me)?|puedes|podr[ií]as)[\s,.!:]+)*`;
+const VERB = String.raw`(?:cri(?:[ae]r?|es|asse|asses)|f[aá](?:z|zer|[cç]as?|is)|fiz(?:er|esse|esses)|mont(?:[ae]r?|asse)|desenvolv(?:[ae]r?|esse)|program(?:a|ar|e|asse)|constr(?:[oó]i|ua|uir|u[ií]sse)|ger(?:a|ar|e|asse)|make|build|create|code|write|develop|cre(?:a|ar|e|es)|cr[eé]ame|haz(?:me)?|hagas?|hacer(?:me)?|construye|desarrolla)`;
+const FOR_ME = String.raw`(?:\s+(?:me|(?:pra|para)\s+(?:mim|gente|n[oó]s)|a[ií])){0,2}`;
 const THING = String.raw`(?:joguinhos?|jogos?|juegos?|game|gamezinho|web\s?site|site|sitezinho|sitio(?: web)?|landing page|web ?page|p[aá]gina(?: web)?|app|aplicativo|aplicaci[oó]n|programinha|calculadora|calculator|cron[oô]metro|cron[oó]metro|stopwatch|timer|temporizador|rel[oó]gio|reloj|clock|quiz|anima[cç][aã]o|animation|animaci[oó]n|simulador|simulator|conversor|converter|to-?do list|lista de tarefas)`;
 // "a game review", "a site list": o jogo é só o assunto.
 const NOT_ABOUT = String.raw`(?![\p{L}])(?!\s+(?:review|list|summary|account|post|video|image|picture|report)\b)`;
 // Português e espanhol: a coisa vem logo depois do artigo. Inglês: "a simple snake game".
-const LATIN = new RegExp(START + VERB + FOR_ME + String.raw`\s+(?:um|uma|un|una|o|a|outr[oa]|otr[oa]|meu|minha)\s+(?:(?:novo|nova|belo|bela|bonit[oa]|simples|pequen[oa]|nuev[oa]|mini|super)\s+)?` + THING + NOT_ABOUT, 'iu');
+const LATIN = new RegExp(START + VERB + FOR_ME + String.raw`\s+(?:um|uma|un|una|o|a|outr[oa]|otr[oa]|meu|minha)\s+(?:(?:novo|nova|belo|bela|bonit[oa]|simples|pequen[oa]|nuev[oa]|mini|super)\s+)?(?:(?:vers[aã]o|versi[oó]n|clone)\s+d(?:[oea]|el)\s+)?` + THING + NOT_ABOUT, 'iu');
 const ENGLISH = new RegExp(START + VERB + String.raw`(?:\s+me)?\s+(?:an?|another|my|the)\s+(?:(?!of\b|about\b|for\b|in\b|on\b|to\b|with\b|from\b)[\p{L}\d'-]+\s+){0,5}` + THING + NOT_ABOUT, 'iu');
 // "Cria uma página no Facebook", "um jogo neste editor": é para mexer num site, não para criar do zero.
 const ELSEWHERE = /(?:\b(?:n[oa]|on|in|en)\s+(?:facebook|instagram|wix|wordpress|notion|google|canva|roblox|scratch|figma|github|linkedin|tiktok|youtube)\b|(?:^|[^\p{L}])(?:n?est[ea]|n?ess[ea]|this)\s+(?:editor|site|p[aá]gina|page|projeto|project)(?![\p{L}])|https?:\/\/|\b[\w-]+\.[a-z]{2,6}(?=[\s\/]|$))/iu;
@@ -35,6 +36,21 @@ const ELSEWHERE = /(?:\b(?:n[oa]|on|in|en)\s+(?:facebook|instagram|wix|wordpress
 export function asksToBuild(msg: string): boolean {
   return (LATIN.test(msg) || ENGLISH.test(msg)) && !ELSEWHERE.test(msg) && !/^\s*(?:como|how|por ?qu[eê]|why|what|o que|qual)\b/i.test(msg);
 }
+
+const MAKE_OR_WANT = String.raw`(?:${VERB}|criando|fazendo|inventa(?:r)?|bola(?:r)?|quero|queria|gostaria|preciso|want|need|like|design|quiero|quisiera|gustar[ií]a|necesito)`;
+const MIGHT = new RegExp(String.raw`(?<![\p{L}])${MAKE_OR_WANT}(?![\p{L}])(?:[\s,.:]+[\p{L}\d'’-]+){0,9}?[\s,.:]+(?<!(?:^|\s)(?:o|os|as|do|da|dos|das|no|na|ao|ess[ea]|est[ea]|the|this|that|el|la|del|al)\s)${THING}${NOT_ABOUT}`, 'iu');
+const BARE = new RegExp(String.raw`^\s*(?:um|uma|un|una|an?)\s+(?:[\p{L}\d'-]+\s+){0,3}?${THING}${NOT_ABOUT}`, 'iu');   // falando, a primeira palavra às vezes se perde
+/** Pode ser pedido de criar ("quero um jogo de nave", "um jogo estilo pixel art"), mas também de achar pronto: a IA decide. */
+export function mightAskToBuild(msg: string): boolean {
+  return !asksToBuild(msg) && msg.length < 500 && (MIGHT.test(msg) || BARE.test(msg)) && !ELSEWHERE.test(msg) && !/^\s*(?:como|how|por ?qu[eê]|why|what|o que|qual|quem|who|qui[eé]n)\b/i.test(msg);
+}
+export const buildOrFind = (msg: string): string => `A person is talking to a web browser that can also BUILD small things by itself (a game, a web page, a calculator, a timer, an animation) by writing the code. The words may come from speech recognition, so small mistakes or a missing first word are normal.
+Decide what they want:
+BUILD = they want a new one made for them now. A wish for a kind of game or tool counts ("I want a space game", "a pixel art game").
+OTHER = anything else: to find, open, play, buy, download or read about one that already exists, a question, a list, text, a picture, a video, or work on a site. Also OTHER: a site or app whose job needs the internet or other people's content (watch movies, convert files, shop, chat).
+Reply with one word, BUILD or OTHER.
+They said: ${JSON.stringify(msg.slice(0, 400))} ->`;
+export const saysBuild = (reply: unknown): boolean => /^\W*BUILD\b/i.test(String(reply ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim());
 
 /** Tira o que alguns modelos põem em volta do documento (cerca de markdown, conversa). null = não veio página. */
 export function pageFromAnswer(text: string): string | null {

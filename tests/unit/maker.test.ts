@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { restorableUrl } from '../../src/shared/session-restore.ts';
-import { asksToBuild, asksToChange, asksToOpenCreation, asksToPause, asksToSave, asksToStop, closePage, creationFileName, creationIdOf, creationUrl, cutStages, liveText, pageFromAnswer, partInProgress, splitLive, withTitle } from '../../src/shared/maker.ts';
+import { asksToBuild, buildOrFind, mightAskToBuild, saysBuild, asksToChange, asksToOpenCreation, asksToPause, asksToSave, asksToStop, closePage, creationFileName, creationIdOf, creationUrl, cutStages, liveText, pageFromAnswer, partInProgress, splitLive, withTitle } from '../../src/shared/maker.ts';
 
 test('pedido de criar algo do zero', () => {
   for (const m of ['faz um jogo estilo Mario Brother', 'cria um joguinho da cobrinha', 'Bah, faz um jogo de corrida', 'monta uma calculadora bonita', 'cria um site para a minha padaria', 'você consegue criar um jogo de nave?',
@@ -12,6 +12,20 @@ test('o que não é criar do zero', () => {
   for (const m of ['faz uma lista de jogos', 'faz um resumo do jogo', 'abre um jogo', 'baixa um jogo', 'cria uma playlist de jogo', 'cria uma página no Facebook', 'cria um jogo neste editor', 'cria uma conta no site', 'faz uma pesquisa sobre jogos',
     'make a list of games', 'make a game review', 'como faz um jogo?', 'faz um jogo em scratch.mit.edu', 'cria uma imagem de um jogo', 'quem ganhou o jogo?', 'cria uma casa aqui'])
     assert.equal(asksToBuild(m), false, m);
+});
+test('falando: outros jeitos de pedir para criar', () => {
+  for (const m of ['Me faz um jogo de pixel art', 'Olá, faz um jogo estilo pixel art.', 'Tá, faz aí pra mim um jogo', 'Pode fazer um jogo de pixel arte pra mim', 'Queria que você fizesse um jogo', 'Dá pra fazer um jogo estilo pixel art?',
+    'Bora criar um jogo', 'Hoje eu quero criar um jogo', 'Fais um jogo', 'Faz uma versão do jogo da cobrinha', 'I want you to make a pixel art game', "Let's make a game", 'Quiero que hagas un juego', 'Hazme un juego'])
+    assert.equal(asksToBuild(m), true, m);
+});
+test('na dúvida entre criar e achar pronto, a IA decide', () => {
+  for (const m of ['Quero um jogo de nave', 'Um jogo estilo pixel arte.', 'Eu queria um joguinho de plataforma', 'Preciso de um cronômetro de 5 minutos', 'I want a pixel art game', 'Me gustaría un juego', 'Quero jogar um jogo de corrida', 'Quero comprar um relógio'])
+    assert.equal(mightAskToBuild(m), true, m);
+  for (const m of ['faz um jogo', 'abre o jogo', 'Quero que o jogo fique mais rápido', 'como eu faço um jogo?', 'quem criou um jogo assim?', 'cria um jogo neste editor', 'qual a cotação do dólar?', 'toca uma música do Tupac', 'quero ouvir Djavan'])
+    assert.equal(mightAskToBuild(m), false, m);
+  assert.match(buildOrFind('quero um "jogo"'), /They said: "quero um \\"jogo\\"" ->$/);
+  for (const r of ['BUILD', ' **BUILD**.', '<think>hm, OTHER?</think>\nBUILD']) assert.equal(saysBuild(r), true, r);
+  for (const r of ['OTHER', '', null, 'REBUILD', 'I would BUILD']) assert.equal(saysBuild(r), false, String(r));
 });
 test('tira a conversa e a cerca em volta da página', () => {
   assert.equal(pageFromAnswer('Claro!\n```html\n<!DOCTYPE html><html><body><p>a</p></body></html>\n```\nPronto.'), '<!DOCTYPE html><html><body><p>a</p></body></html>');
