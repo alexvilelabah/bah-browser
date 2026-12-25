@@ -1,11 +1,12 @@
 import { asksToMakeHere } from '../../shared/page-edit';
+import { chatParts } from '../../shared/chat-text';
 import { asksWhatItDoes } from '../../shared/about-bah';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { t, getLang, setLang, LANGS, Lang } from '../i18n';
 import { BrowserAction, formatAction } from '../page-executor';
 import { AISettings, LocalProvider, LocalSettings } from '../store';
 import { resolveVisionMode, type VisionMode } from '../../shared/vision';
-import { detectQuickAction, getInitialShortcutAction, commandHasExplicitUrl, pointsAtOpenScreen, vagueRequestKind } from '../site-knowledge';
+import { detectQuickAction, getInitialShortcutAction, commandHasExplicitUrl, opensKnownSite, pointsAtOpenScreen, vagueRequestKind } from '../site-knowledge';
 import { speak, stopSpeaking } from '../tts';
 import { VoiceChat, type VoiceMood } from '../voice-chat';
 import VoiceOrb from './VoiceOrb';
@@ -907,7 +908,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     // URL/site explícito + verbo de ação ("abra X e busque", "go to Y and search") → é
     // navegação: roda o agente direto (alta confiança, 0 token). Garante que dar um site
     // não caia no classificador nem vire query-lixo de atalho (bug do feedback do tarkam).
-    if (commandHasExplicitUrl(msg) && isImperativeAction(msg)) { pendingSuggestionRef.current = null; runAgent(msg); return; }
+    if ((commandHasExplicitUrl(msg) && isImperativeAction(msg)) || opensKnownSite(msg)) { pendingSuggestionRef.current = null; runAgent(msg); return; }
     // "cria uma casa aqui": é pra FAZER na página aberta. O classificador respondia com um passo a passo.
     const worked = workedRef.current;
     const workedHere = !!worked && worked.tab === activeTabId && worked.title === activeTabTitle && Date.now() - worked.at < 10 * 60_000;
@@ -1864,7 +1865,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
                     <div className="chat-reasoning-content">{streamThink}</div>
                   </details>
                 )}
-                {(streamText || thinkDone) && <div className="msg-content">{streamText}<span className="stream-caret">▍</span></div>}
+                {(streamText || thinkDone) && <div className="msg-content"><ChatText text={streamText} /><span className="stream-caret">▍</span></div>}
               </div>
             : <div className="chat-msg assistant"><div className="chat-ai-label">{activeAiLabel()}</div><div className="msg-content thinking-line">{thinkPhrases[thinkIdx % thinkPhrases.length] || '…'}</div></div>
         )}
@@ -2169,6 +2170,10 @@ function notifyDone(message: string) {
   } catch {}
 }
 
+function ChatText({ text }: { text: string }) {
+  return <>{chatParts(text).map((p, i) => p.bold ? <strong key={i}>{p.text}</strong> : <span key={i}>{p.text}</span>)}</>;
+}
+
 function FeedRow({ item, onContinue, helpActive, onConfirmRisky, confirmActive, onRunSuggestion, onOpenUrl, onSwitchToCloud, onToggleSpeak, speakingId }: { item: FeedItem; onContinue: () => void; helpActive: boolean; onConfirmRisky: (ok: boolean) => void; confirmActive: boolean; onRunSuggestion: (cmd: string) => void; onOpenUrl: (url: string) => void; onSwitchToCloud: () => void; onToggleSpeak: (id: number, text: string) => void; speakingId: number | null }) {
   switch (item.kind) {
     case 'task':
@@ -2184,7 +2189,7 @@ function FeedRow({ item, onContinue, helpActive, onConfirmRisky, confirmActive, 
               <div className="chat-reasoning-content">{item.thinking}</div>
             </details>
           )}
-          <div className="msg-content">{item.text}</div>
+          <div className="msg-content"><ChatText text={item.text} /></div>
           {item.text.trim() && (
             <button
               className={`chat-tts-btn${speakingId === item.id ? ' speaking' : ''}`}

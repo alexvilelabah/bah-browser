@@ -1,6 +1,6 @@
-import { siteOrder } from '../shared/site-order';
+import { siteOrder, startsByOpening } from '../shared/site-order';
 import type { ObservedState } from './page-executor';
-import { googleLocaleParams } from './i18n';
+import { getLang, googleLocaleParams } from './i18n';
 import { aiMayRecord } from './incognito';
 import { wantsDownloadedFile } from '../shared/recent-files';
 import { pointsAtListed } from '../shared/voice-intent';
@@ -122,9 +122,20 @@ export function knownSiteUrl(name: string): string | null {
 
 const SITE_LABEL: Record<string, string> = { youtube: 'YouTube', x: 'X', github: 'GitHub', mercadolivre: 'Mercado Livre', gmail: 'Gmail' };
 
+const siteNamed = (name: string) => { const n = normalize(name).trim(); return SITE_SHORTCUTS.find(s => s.names.some(x => normalize(x) === n)); };
+/** O pedido começa mandando abrir um site conhecido ("open wikipedia and…")? */
+export const opensKnownSite = (command: string): boolean => startsByOpening(command, name => !!siteNamed(name));
+
+/** Wikipédia no idioma pedido ("in English"); sem isso, no idioma da interface. */
+function wikipediaSearch(command: string): string {
+  const said = normalize(command).match(/\b(?:em|in|en)\s+(ingles|english|portugues|portuguese|espanhol|espanol|spanish)\b/)?.[1];
+  const lang = !said ? getLang() : /^(ing|eng)/.test(said) ? 'en' : /^port/.test(said) ? 'pt' : 'es';
+  return `https://${lang}.wikipedia.org/w/index.php?search={query}`;
+}
+
 /** Pedido que é só abrir ou pesquisar num site conhecido → endereço pronto, sem IA. */
 export function directSite(command: string, lang: string): { url: string; say: 'open' | 'search' | 'images'; site: string; what: string } | null {
-  const find = (name: string) => { const n = normalize(name).trim(); return SITE_SHORTCUTS.find(s => s.names.some(x => normalize(x) === n)); };
+  const find = siteNamed;
   const order = siteOrder(command, name => !!find(name));
   if (!order) return null;
   if (order.kind === 'images') return { url: `https://www.google.com/search?${googleLocaleParams()}&pws=0&udm=2&q=${encodeURIComponent(order.what)}`, say: 'images', site: 'Google', what: order.what };
@@ -242,7 +253,7 @@ export function getInitialShortcutAction(command: string): { action: { type: 'na
 
   if (site.searchUrl && query) {
     return {
-      action: { type: 'navigate', url: site.searchUrl.replace('{query}', encodeURIComponent(query)) },
+      action: { type: 'navigate', url: (site.id === 'wikipedia' ? wikipediaSearch(command) : site.searchUrl).replace('{query}', encodeURIComponent(query)) },
       reason: `fast path: ${site.id} search for "${query}"`,
     };
   }

@@ -24,12 +24,18 @@ export function detectSpokenLang(text: string, fallback: SpokenLang = 'en', marg
   return best;
 }
 
+/** Idioma do pedido, em inglês ("English"), só quando é claro; '' na dúvida. */
+export function clearLangName(text: string): string {
+  const l = detectSpokenLang(text, 'en');
+  if (detectSpokenLang(text, 'pt') !== l || detectSpokenLang(text, 'es') !== l) return '';
+  return { en: 'English', pt: 'Portuguese', es: 'Spanish' }[l];
+}
+
 /** Diz à IA em que idioma responder: com a página ou a busca noutra língua, o modelo local trocava no meio.
  *  Só quando o idioma do pedido é claro (os três fallbacks concordam); senão '' e a IA decide. */
 export function saidInNote(text: string): string {
-  const l = detectSpokenLang(text, 'en');
-  if (detectSpokenLang(text, 'pt') !== l || detectSpokenLang(text, 'es') !== l) return '';
-  const name = { en: 'English', pt: 'Portuguese', es: 'Spanish' }[l];
+  const name = clearLangName(text);
+  if (!name) return '';
   return ` The user just spoke ${name}: write every word you say in ${name}, even if the page or the web text is in another language.`;
 }
 

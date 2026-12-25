@@ -14,7 +14,7 @@ import { asksMyName, firstNameFrom } from '../shared/spoken-text';
 import { closeOthersIds, closeRightIds, nextActiveAfterClose } from '../shared/tab-strip';
 import { chooseInList, findTextTarget, inPage } from './page-probes';
 import { asksForScreen, dropOpener, firstSearch, onlyWantsAnswer, searchQueryOf } from '../shared/voice-intent';
-import { SPOKEN_CHAT_NOTE, SPOKEN_REPLY_NOTE, SpeechStream, saidInNote } from '../shared/spoken-text';
+import { SPOKEN_CHAT_NOTE, SPOKEN_REPLY_NOTE, SpeechStream, clearLangName, saidInNote } from '../shared/spoken-text';
 import { ABOUT_BAH, asksWhatItDoes } from '../shared/about-bah';
 import { addRecentFiles, fileName, opensDirectly, pickRecentFile, recentFilesNote, splitOpenAfter, type RecentFile } from '../shared/recent-files';
 import { parseSongList, songListPrompt, SONG_LIST_TIMEOUT_MS } from '../shared/playlist-songs';
@@ -291,6 +291,12 @@ declare global {
       }>;
     };
   }
+}
+
+/** Idioma da resposta: o do pedido quando é claro (pedido em inglês com a tela em português); senão, o da tela. */
+function replyLangName(ask: string): string {
+  const said = clearLangName(ask);
+  return said && !uiLangName().includes(said) ? said : uiLangName();
 }
 
 /** Just the local-endpoint tuning the main process needs (context / output / vision). */
@@ -1728,7 +1734,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
       };
     }
     const snippetsBlock = results.map((x, i) => `[${i + 1}] ${x.title}\n${x.snippet || ''}\n(${x.site})`).join('\n\n');
-    const prompt = `Pergunta do usuário: "${q}"\n\nResultados de busca da web (de HOJE):\n${snippetsBlock}\n\nTopo da página de resultados (a resposta pronta costuma estar aqui):\n${top.slice(0, 1800)}\n\nResponda à pergunta de forma DIRETA e útil em ${uiLangName()}, usando SOMENTE estes resultados. Cite as fontes pelo nome do site entre parênteses (ex.: (Wikipedia)). Seja conciso: no máximo ~6 linhas ou uma lista curta. Se os resultados não responderem com clareza, diga o que dá pra concluir. NÃO escreva nenhuma linha [[ACTION:]].`;
+    const prompt = `Pergunta do usuário: "${q}"\n\nResultados de busca da web (de HOJE):\n${snippetsBlock}\n\nTopo da página de resultados (a resposta pronta costuma estar aqui):\n${top.slice(0, 1800)}\n\nResponda à pergunta de forma DIRETA e útil em ${replyLangName(q)}, usando SOMENTE estes resultados. Cite as fontes pelo nome do site entre parênteses (ex.: (Wikipedia)). Seja conciso: no máximo ~6 linhas ou uma lista curta. Se os resultados não responderem com clareza, diga o que dá pra concluir. NÃO escreva nenhuma linha [[ACTION:]].`;
     const r = await window.electronAPI?.aiChat(prompt, '', true, store.localSettings.enabled);   // stateless: não polui o histórico
     const ok = (r?.response || '').trim();
     // Falha da IA na síntese NÃO pode se disfarçar de resposta: vira aviso vermelho com
@@ -3163,7 +3169,8 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   const stuckOnUrl = stepsOnSameUrl >= 5 && !editing;
                   const prompt = [
                     history, '',
-                    opts?.spoken ? SPOKEN_REPLY_NOTE + saidInNote(command) : '',
+                    opts?.spoken ? SPOKEN_REPLY_NOTE + saidInNote(command)
+                      : replyLangName(command) !== uiLangName() ? `The user wrote in ${replyLangName(command)}: write everything you tell them in ${replyLangName(command)}.` : '',
                     noEffectCount > 0 ? 'IMPORTANT: Your last action had no visible effect. Try another approach.' : '',
                     // Judge the last action before choosing the next one. Small models happily
                     // repeat a click that did nothing; making the judgement an explicit field

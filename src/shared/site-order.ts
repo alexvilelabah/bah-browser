@@ -18,6 +18,16 @@ const POINTS = /(?<![\p{L}])(?:ess[ae]s?|est[ae]s?|dess[ae]s?|dest[ae]s?|aqui|is
 
 export type SiteOrder = { kind: 'open'; site: string } | { kind: 'search'; site: string; what: string } | { kind: 'images'; what: string };
 
+const OPEN_FIRST = new RegExp(String.raw`^\s*${POLITE}${OPEN}\s+${AT}(\S.*)$`, 'iu');
+/** "Open Wikipedia in English and search for…": começa mandando abrir um site conhecido, então é para FAZER no
+ *  navegador. A palavra "search" lá no meio mandava para a pesquisa do chat, que dizia ter aberto e não abria. */
+export function startsByOpening(msg: string, known: (name: string) => boolean): boolean {
+  const text = String(msg || '').trim();
+  if (/[?]\s*$/.test(text)) return false;
+  const words = (OPEN_FIRST.exec(text)?.[1] ?? '').split(/\s+/).slice(0, 3).map(w => w.replace(/[.,;:!]+$/, ''));
+  return words.some((_, i) => known(words.slice(0, i + 1).join(' ')));
+}
+
 /** known = "este nome é um site que o navegador conhece?" */
 export function siteOrder(msg: string, known: (name: string) => boolean): SiteOrder | null {
   const text = String(msg || '').trim();
