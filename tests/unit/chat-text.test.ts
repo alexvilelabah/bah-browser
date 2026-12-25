@@ -9,6 +9,12 @@ test('negrito, itens e títulos viram texto limpo', () => {
   assert.deepEqual(chatParts('## Resumo\nok'), [{ text: 'Resumo', bold: true }, { text: '\nok' }]);
 });
 
+test('asterisco que faz parte do nome', () => {
+  assert.deepEqual(chatParts('**Sagittarius A\\***: perto'), [{ text: 'Sagittarius A*', bold: true }, { text: ': perto' }]);
+  assert.deepEqual(chatParts('**Sagittarius A***: perto'), [{ text: 'Sagittarius A*', bold: true }, { text: ': perto' }]);
+  assert.deepEqual(chatParts('M87\\* e **M87** e **Cygnus X-1**').map(p => p.text), ['M87* e ', 'M87', ' e ', 'Cygnus X-1']);
+});
+
 test('o que não é marcação fica igual', () => {
   for (const s of ['2**3**4', 'a * b * c', '**ainda escrevendo', '```\n**x**\n- y\n```', '-5 graus', '']) assert.equal(chatParts(s).map(p => (p.bold ? '!' : '') + p.text).join(''), s);
 });
