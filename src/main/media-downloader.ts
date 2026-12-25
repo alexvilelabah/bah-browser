@@ -12,6 +12,7 @@ import https from 'https';
 import { StringDecoder } from 'string_decoder';
 import { selectorArgs } from './video-formats';
 import { getDownloadDir } from './download-dir';
+import { unzipTo } from './unzip';
 import { matchesSong, parseSearchLine, type SearchHit, YT_SEARCH_PRINT } from '../shared/yt-search';
 
 const IS_WIN = process.platform === 'win32';
@@ -24,9 +25,15 @@ function ytDlpAsset(): string {
   return process.arch === 'arm64' ? 'yt-dlp_linux_aarch64' : 'yt-dlp_linux';
 }
 const YTDLP_URL = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${ytDlpAsset()}`;
-// Build estático do ffmpeg (Windows). Vem num .zip → descompactamos com o Expand-Archive
-// nativo do Windows (sem dependência nova). Usado pra mesclar 1080p+ e extrair mp3.
-const FFMPEG_URL = 'https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip';
+// Build estático do ffmpeg (Windows e Linux; no macOS só o do sistema). Usado pra mesclar 1080p+
+// e extrair mp3. Sem ele, no Linux, "baixa esse vídeo" falhava em todo vídeo do YouTube.
+function ffmpegAsset(): string | null {
+  if (IS_WIN) return 'ffmpeg-master-latest-win64-gpl.zip';
+  if (process.platform !== 'linux') return null;
+  return process.arch === 'arm64' ? 'ffmpeg-master-latest-linuxarm64-gpl.tar.xz' : process.arch === 'x64' ? 'ffmpeg-master-latest-linux64-gpl.tar.xz' : null;
+}
+const FFMPEG_ASSET = ffmpegAsset();
+const FFMPEG_URL = `https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/${FFMPEG_ASSET}`;
 // Motor de JavaScript que o yt-dlp exige pro YouTube desde 2025 (sem ele: "HTTP Error 403"
 // no download). Deno é o recomendado pelo próprio yt-dlp: roda o código do YouTube SEM
 // acesso a arquivos nem rede. Binário único dentro do .zip (um por SO/arquitetura).
@@ -194,7 +201,7 @@ let ffmpegDirCache: string | null | undefined;
 
 export function findFfmpegDir(): Promise<string | null> {
   if (ffmpegDirCache !== undefined) return Promise.resolve(ffmpegDirCache);
-  // 1) já baixamos antes? (userData/bin/ffmpeg.exe — só no Windows)
+  // 1) já baixamos antes? (userData/bin/ffmpeg — Windows e Linux)
   try { if (fs.existsSync(ffmpegExePath())) { ffmpegDirCache = binDir(); return Promise.resolve(ffmpegDirCache); } } catch {}
   // 2) ffmpeg do sistema (PATH, ou Homebrew no macOS)?
   return whereExe('ffmpeg').then((exe) => {
@@ -234,15 +241,19 @@ function validateFfmpeg(bin: string): Promise<boolean> {
   });
 }
 
-// Descompacta o .zip com a ferramenta nativa do SO (sem lib nova): Expand-Archive no
-// Windows, ditto no macOS, unzip no Linux.
+// Descompacta com a ferramenta nativa do SO (sem lib nova): Expand-Archive no Windows, ditto no
+// macOS. No Linux o .zip é aberto aqui mesmo (nem toda distro tem `unzip`) e o .tar.xz vai pelo tar.
 function expandZip(zip: string, outDir: string): Promise<boolean> {
+  if (process.platform === 'linux' && !zip.endsWith('.tar.xz')) {
+    return fs.promises.rm(outDir, { recursive: true, force: true }).then(() => unzipTo(zip, outDir)).then(() => true, () => false);
+  }
   return new Promise((resolve) => {
     try { fs.rmSync(outDir, { recursive: true, force: true }); } catch {}
+    if (process.platform === 'linux') { try { fs.mkdirSync(outDir, { recursive: true }); } catch {} }
     const ps = `Expand-Archive -LiteralPath ${JSON.stringify(zip)} -DestinationPath ${JSON.stringify(outDir)} -Force`;
     const [cmd, args]: [string, string[]] = IS_WIN ? ['powershell', ['-NoProfile', '-NonInteractive', '-Command', ps]]
       : process.platform === 'darwin' ? ['/usr/bin/ditto', ['-x', '-k', zip, outDir]]
-      : ['unzip', ['-o', '-q', zip, '-d', outDir]];
+      : ['tar', ['-xJf', zip, '-C', outDir]];
     let done = false;
     const finish = (ok: boolean) => { if (!done) { done = true; resolve(ok); } };
     try {
@@ -254,29 +265,31 @@ function expandZip(zip: string, outDir: string): Promise<boolean> {
   });
 }
 
-// Garante o ffmpeg: usa o existente (baixado/sistema) ou baixa+descompacta (só Windows).
+// Garante o ffmpeg: usa o existente (baixado/sistema) ou baixa+descompacta (Windows e Linux).
 // FAIL-SAFE: qualquer erro → retorna null e o download segue sem ffmpeg (qualidade menor),
 // exatamente como era antes. Nunca quebra o fluxo principal.
 let ffmpegEnsurePromise: Promise<string | null> | null = null;
 export async function ensureFfmpeg(onStatus?: (msg: string) => void): Promise<string | null> {
   const existing = await findFfmpegDir();
   if (existing) return existing;
-  // Outros SO: só o do sistema (já tentado acima). No macOS: `brew install ffmpeg`.
-  if (!IS_WIN) return null;
+  // macOS: só o do sistema (já tentado acima), com `brew install ffmpeg`.
+  if (!FFMPEG_ASSET) return null;
   if (ffmpegEnsurePromise) return ffmpegEnsurePromise;
   ffmpegEnsurePromise = (async () => {
-    const zip = path.join(binDir(), 'ffmpeg-dl.zip');
+    const zip = path.join(binDir(), IS_WIN ? 'ffmpeg-dl.zip' : 'ffmpeg-dl.tar.xz');
     const extractDir = path.join(binDir(), 'ffmpeg-extract');
     try {
       onStatus?.('Preparing the video/audio converter (first time, ~80MB)…');
       await downloadToFile(FFMPEG_URL, zip);
       onStatus?.('Extracting ffmpeg…');
       if (!(await expandZip(zip, extractDir))) throw new Error('failed to unzip');
-      const exe = findFileRecursive(extractDir, 'ffmpeg.exe');
-      if (!exe) throw new Error('ffmpeg.exe not found in the package');
+      const exe = findFileRecursive(extractDir, `ffmpeg${EXE}`);
+      if (!exe) throw new Error('ffmpeg not found in the package');
       fs.copyFileSync(exe, ffmpegExePath());
-      const probe = path.join(path.dirname(exe), 'ffprobe.exe');     // yt-dlp também usa ffprobe
-      if (fs.existsSync(probe)) { try { fs.copyFileSync(probe, path.join(binDir(), 'ffprobe.exe')); } catch {} }
+      makeExecutable(ffmpegExePath());
+      const probe = path.join(path.dirname(exe), `ffprobe${EXE}`);     // yt-dlp também usa ffprobe
+      const ownProbe = path.join(binDir(), `ffprobe${EXE}`);
+      if (fs.existsSync(probe)) { try { fs.copyFileSync(probe, ownProbe); makeExecutable(ownProbe); } catch {} }
       try { fs.rmSync(zip, { force: true }); } catch {}
       try { fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
       if (!(await validateFfmpeg(ffmpegExePath()))) { try { fs.unlinkSync(ffmpegExePath()); } catch {} throw new Error('downloaded ffmpeg is invalid'); }

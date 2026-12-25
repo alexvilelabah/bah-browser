@@ -2,7 +2,7 @@ name: Linux build + smoke test
 
 # Roda nos servidores Linux (Ubuntu) gratuitos do GitHub.
 # Objetivo: confirmar que o Bah ABRE e não crasha no Linux (smoke test headless),
-# e gerar um AppImage como artefato. NÃO testa download de mídia (código Windows).
+# e gerar o .deb e o AppImage como artefatos. NÃO testa download de mídia.
 
 on:
   workflow_dispatch:
@@ -75,15 +75,29 @@ jobs:
 
       # Sem continue-on-error: se o AppImage não sair, o run tem que FALHAR alto.
       # (antes ele engolia o erro e o passo de publicar quebrava com "no matches found")
-      - name: Gerar AppImage
-        run: npx --yes electron-builder --linux AppImage --publish never
+      - name: Gerar .deb e AppImage
+        run: npx --yes electron-builder --linux deb AppImage --publish never
 
-      - name: Subir o AppImage como artefato
+      # Instala como a pessoa instalaria e abre COM a proteção ligada (sem --no-sandbox): é aqui que
+      # apareceria o bloqueio do Ubuntu 24.04+ à proteção do Chromium.
+      - name: Instalar o .deb e abrir de verdade
+        run: |
+          sudo apt-get install -y ./release/*.deb
+          xvfb-run -a --server-args="-screen 0 1280x1024x24" bash -c '
+            bah-browser --disable-gpu > deb.log 2>&1 &
+            APP=$!; sleep 15
+            if kill -0 "$APP" 2>/dev/null; then echo "PASS: o .deb instalado abriu"; kill "$APP" || true
+            else echo "FAIL: o .deb instalado fechou sozinho"; cat deb.log; exit 1; fi
+          '
+
+      - name: Subir os instaladores como artefato
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: bah-linux-appimage
-          path: release/*.AppImage
+          path: |
+            release/*.deb
+            release/*.AppImage
           if-no-files-found: ignore
 
       # Publica SÓ no dispatch manual com publish=true. Tag própria (v*-linux-test) e
@@ -97,7 +111,7 @@ jobs:
           VER=$(node -p "require('./package.json').version")
           TAG="v${VER}-linux-test"
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" release/*.AppImage \
+          gh release create "$TAG" release/*.deb release/*.AppImage \
             --title "Bah ${VER} — Linux (EXPERIMENTAL · testers only)" \
             --prerelease \
             --notes-file .github/linux-test-notes.md

@@ -1,40 +1,36 @@
-## EXPERIMENTAL — testers only
+## Linux build (x64), still marked experimental
 
-This is an **untested** Linux build. It compiles and passes CI (the app opens and does not crash headless), but **nobody has run it on real hardware yet** — I don't have a Linux machine.
+Tested on Ubuntu 26.04 running under WSL, not yet on a physical Linux machine.
 
-**Do not treat this as a stable release.** The stable, tested build is Windows — see the Latest release.
+### Install
 
-### How to run
+**Ubuntu, Debian, Mint:** download the `.deb` and open it, or:
+
+```bash
+sudo apt install ./Bah-*-amd64.deb
+```
+
+**Other distros:** download the `.AppImage`, then:
 
 ```bash
 chmod +x Bah-*.AppImage
 ./Bah-*.AppImage
 ```
 
-If it refuses to start, try `--no-sandbox`. On some distros you may need `libsecret` and `fuse2`.
+It no longer needs FUSE 2. If an AppImage closes right away on Ubuntu 24.04 or newer, use the `.deb`: that system blocks the browser sandbox for AppImages.
 
-### What should work
+### Tested and working
 
-The whole core is cross-platform: the AI agent, ad/tracker blocking, YouTube ad skipping, local AI via Ollama, cloud API keys, document Q&A, background monitors, voice input.
+- The AI agent: opening sites, typing, clicking, answering questions
+- YouTube playback, and playing a song from the chat
+- Downloading videos (MP4) and music (MP3)
 
-### What does NOT work on Linux
+### Not available on Linux yet
 
-**Anything that plays or downloads media** — "play a song", "open a video about X", "download this music", "make a playlist". All of it resolves the video through yt-dlp, and the app fetches the Windows build of yt-dlp/ffmpeg, which cannot run here. It degrades with an error — it does not crash. Playing audio inside a page you opened yourself (YouTube in a tab) is normal Chromium and is unaffected.
+- **Voice conversation** is Windows only.
+- **Read aloud** needs a system voice (`speech-dispatcher` plus a voice such as `espeak-ng`).
+- **Automatic updates** are Windows only. Download the new version to update.
 
-**Read-aloud (the 🔊 button and "read this page")** — uses the OS's built-in text-to-speech voices. Windows always ships one; most Linux installs (and the AppImage sandbox) don't have `speech-dispatcher` set up, so there's no voice to speak with. As of this build the button just does nothing instead of pretending to read — if you install `speech-dispatcher` + a voice (e.g. `espeak-ng`) it should start working with no app update needed.
+### Not tested yet
 
-Also: auto-update is Windows-only. To update, download a newer AppImage.
-
-### Not a Linux problem, but worth knowing
-
-**There's no built-in free AI chat anymore.** The old no-key fallback (Pollinations) never worked reliably enough to keep, so it was removed. To actually exercise the AI, use a cloud key (DeepSeek, Mistral, NVIDIA) or a local model with Ollama. Image generation still works for free, no key needed.
-
-### What I'd love to know
-
-If you install it, the most useful thing you can tell me:
-
-1. **Does it open at all?** (that alone is useful)
-2. **Does the AI agent actually click things?** Open the assistant, ask it to do something on a page — e.g. "open youtube and search for X" — and tell me whether it really operated the page, or just talked about it. That's the part I most need confirmed on Linux.
-3. Anything that looks visually broken.
-
-Open an issue with whatever you find, even if it's just "it doesn't launch". That's the point of this build.
+The microphone button for dictation, saved passwords, Netflix, and 3D pages. If something breaks, please open an issue and say which distro you use.

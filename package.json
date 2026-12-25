@@ -7,6 +7,7 @@
     "email": "alexmachadovilela@gmail.com",
     "url": "https://github.com/alexvilelabah"
   },
+  "homepage": "https://github.com/alexvilelabah/bah-browser",
   "license": "MIT",
   "main": "dist/main/main.js",
   "scripts": {
