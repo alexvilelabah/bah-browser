@@ -16,13 +16,13 @@ test('pedir uma música: só o som', () => {
 });
 test('o que não é isso', () => {
   for (const m of ['toca no botão azul', 'toca o vídeo', 'toca um vídeo de gatinhos', 'coloca no carrinho', 'coloca uma foto', 'abre a música', 'toca a música', 'toca', 'toca a segunda', 'play the game', 'toca essa música',
-    'abre uma aba nova com uma música do Tupac', 'baixa uma música do Tupac', 'cria uma playlist do Tupac', 'toca minha playlist', 'toca Tupac no Spotify', 'quem toca essa música?', 'toca a próxima', 'toca outra música', 'bota outra música', 'muda a música', 'muda a música, bota outra',
+    'abre uma aba nova com uma música do Tupac', 'baixa uma música do Tupac', 'cria uma playlist do Tupac', 'toca minha playlist', 'toca Tupac no Spotify', 'quem toca essa música?', 'toca a próxima', 'Play another one.', 'toca outra aí', 'toca outra música', 'bota outra música', 'muda a música', 'muda a música, bota outra',
     'toca Tupac e me manda um e-mail', 'abre o youtube', 'qual música está tocando?', 'faz um jogo de música', 'abre uma conta', 'põe o volume no máximo'])
     assert.equal(musicRequest(m), null, m);
 });
 test('mandar na música que está tocando', () => {
   const want: Array<[string, string]> = [['pausa', 'pause'], ['para a música', 'pause'], ['stop the music', 'pause'], ['continua', 'resume'], ['dá play', 'resume'], ['toca a música', 'resume'],
-    ['próxima', 'next'], ['toca outra', 'next'], ['pula essa', 'next'], ['troca de música', 'next'], ['next song', 'next'], ['desliga a música', 'close'], ['tira o som', 'close']];
+    ['próxima', 'next'], ['toca outra', 'next'], ['Play another one.', 'next'], ['toca outra aí', 'next'], ['pula essa', 'next'], ['troca de música', 'next'], ['next song', 'next'], ['desliga a música', 'close'], ['tira o som', 'close']];
   for (const [m, o] of want) assert.equal(musicOrder(m), o, m);
   for (const m of ['para o jogo', 'próxima página', 'continua o texto', 'fecha a aba', 'pausa o vídeo', 'toca uma música do Tupac', 'outra aba']) assert.equal(musicOrder(m), null, m);
 });

@@ -1,4 +1,4 @@
-import type { ObservedState } from './page-executor';
+import type { BrowserAction, ObservedState } from './page-executor';
 
 export type ManualHelpKind = 'login' | 'captcha' | 'paywall' | 'blocked' | 'stuck' | 'local_unavailable';
 
@@ -30,6 +30,23 @@ export function commandLooksPublic(command: string): boolean {
   return PUBLIC_TASK_PATTERNS.test(text) && !PRIVATE_TASK_PATTERNS.test(text);
 }
 
+/** Uma verificação humana está na tela? Só a palavra não basta: a página de um vídeo cheia de sugestões ("Cloudflare
+ *  caiu…") parava a tarefa. Vale numa tela quase vazia, como são as de verificação, ou com a caixinha à vista. */
+export function showsHumanCheck(observation: ObservedState): boolean {
+  const els = observation.interactive_elements;
+  if (els.some(e => (e.role === 'checkbox' || e.tag === 'iframe') && /captcha|not a robot|n[aã]o sou um rob|(?:am|'m|are|sou|soy)\s+(?:a\s+|uma?\s+|una?\s+)?human|human\s+verification|verifica\S+\s+humana|turnstile|cloudflare/i.test(`${e.text || ''} ${e.aria || ''}`))) return true;
+  const text = observation.text_sample || '';
+  return text.trim().length < 800 && els.length < 20
+    && CAPTCHA_PATTERNS.test(normalize([observation.title, text, els.map(e => `${e.text || ''} ${e.aria || ''} ${e.placeholder || ''}`).join(' ')].join(' ')));
+}
+
+const TOUCHES_PAGE = new Set(['click_ref', 'click_text', 'click_at', 'drag', 'fill_ref', 'fill', 'type', 'press', 'dialog']);
+/** Com a verificação na tela, isto seguiria no site sem ninguém ter resolvido (a busca do topo da página, outro endereço dele). */
+export function goesPastHumanCheck(action: BrowserAction, url: string): boolean {
+  if (action.type === 'navigate' || action.type === 'new_tab') return !!getHost(url) && getHost(action.url) === getHost(url);
+  return TOUCHES_PAGE.has(action.type);
+}
+
 export function detectManualHelpNeed(
   command: string,
   observation: ObservedState,
@@ -45,7 +62,7 @@ export function detectManualHelpNeed(
   const privateTask = commandLikelyNeedsAccount(command);
   const publicTask = commandLooksPublic(command);
 
-  if (CAPTCHA_PATTERNS.test(page)) {
+  if (showsHumanCheck(observation)) {
     return {
       kind: 'captcha',
       reason: `The site ${host || 'you are on'} showed a human verification.`,
@@ -92,7 +109,8 @@ export function detectManualHelpNeed(
   return null;
 }
 
-export function manualHelpHistoryNote(request: ManualHelpRequest, beforeUrl: string, afterUrl: string): string {
+export function manualHelpHistoryNote(request: ManualHelpRequest, beforeUrl: string, afterUrl: string, byHand = true): string {
+  if (!byHand) return `STILL BLOCKED [${request.kind}]: ${request.reason} The user did not solve it, they sent a new message instead. Do not use this page or this site: do the newest wish somewhere else, or tell the user this site is waiting for them.`;
   return [
     `HUMAN HELP [${request.kind}]: ${request.reason}`,
     `USER TOOK OVER MANUALLY. before=${beforeUrl || '(unknown)'} after=${afterUrl || '(unknown)'}`,

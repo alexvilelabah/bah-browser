@@ -35,6 +35,7 @@ export function musicRequest(msg: string): string | null {
     .replace(new RegExp(String.raw`^(?:${SOME}|${OTHER}|[ao]s?|the|la|el)\s+(?=${SONG}(?![\p{L}]))`, 'iu'), '')
     .replace(WHO, '$1 ').trim();
   if (!what || NOT_START.test(what) || NOT_THIS.test(what)) return null;
+  if (/^(?:another|outr[ao]|otr[ao])(?:\s+(?:one|a[ií]))?$/iu.test(what)) return null;   // "play another one" é a próxima, não a música "Another One"
   // "Toca a música", sem dizer qual: é o "dá play" de algo que já existe.
   const named = what.replace(new RegExp(String.raw`^${SONG}(?![\p{L}])\s*`, 'iu'), '').replace(/^(?:d[aeo]s?|del?|by|of|from|chamada|called)\s+/iu, '').trim();
   const anySong = /(?:^|\s)(?:(?:uma?s?|alguma|una?|algun[ao])\s+\S+|(?:an?|some)\s+(?:songs?|music|tracks?))$/iu.test(text);
@@ -42,7 +43,7 @@ export function musicRequest(msg: string): string | null {
 }
 
 export type MusicOrder = 'pause' | 'resume' | 'next' | 'close';
-const THE = String.raw`(?:\s+(?:a|o|the|la|el|ess[ae]|de|that|uma|pr[ao]|to))*(?:\s+(?:m[uú]sica|som|song|music|sound|canci[oó]n|one))?\s*[.!]*\s*$`;
+const THE = String.raw`(?:\s+(?:a|o|the|la|el|ess[ae]|de|that|uma|pr[ao]|to))*(?:\s+(?:m[uú]sica|som|song|music|sound|canci[oó]n|one))?(?:\s+a[ií])?\s*[.!]*\s*$`;
 const ORDERS: Array<[MusicOrder, RegExp]> = [
   ['pause', new RegExp(String.raw`^\s*${POLITE}(?:paus(?:a|e|ar)|p[aá]r[ae]|parar|stop|det[eé]n)${THE}`, 'iu')],
   ['resume', new RegExp(String.raw`^\s*${POLITE}(?:continu(?:a|e|ar)|despausa|volta(?:\s+a\s+tocar)?|resume|sigue|d[aá]\s+play|play|toca)${THE}`, 'iu')],

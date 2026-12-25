@@ -37,19 +37,27 @@ export function asksToBuild(msg: string): boolean {
   return (LATIN.test(msg) || ENGLISH.test(msg)) && !ELSEWHERE.test(msg) && !/^\s*(?:como|how|por ?qu[eê]|why|what|o que|qual)\b/i.test(msg);
 }
 
+const KINDS = String.raw`(?:shooter|platformer|puzzle|quebra-cabe[cç]as?|rompecabezas|tetris|pong|pinball|pac-?man|minesweeper|campo minado|sudoku|tic-?tac-?toe|drum machine|bateria|piano|synth(?:esizer)?|sintetizador|metr[oô]nomo|metronome|dashboard|widget|visuali[sz]er|visualizador)`;
 const MAKE_OR_WANT = String.raw`(?:${VERB}|criando|fazendo|inventa(?:r)?|bola(?:r)?|quero|queria|gostaria|preciso|want|need|like|design|quiero|quisiera|gustar[ií]a|necesito)`;
-const MIGHT = new RegExp(String.raw`(?<![\p{L}])${MAKE_OR_WANT}(?![\p{L}])(?:[\s,.:]+[\p{L}\d'’-]+){0,9}?[\s,.:]+(?<!(?:^|\s)(?:o|os|as|do|da|dos|das|no|na|ao|ess[ea]|est[ea]|the|this|that|el|la|del|al)\s)${THING}${NOT_ABOUT}`, 'iu');
-const BARE = new RegExp(String.raw`^\s*(?:um|uma|un|una|an?)\s+(?:[\p{L}\d'-]+\s+){0,3}?${THING}${NOT_ABOUT}`, 'iu');   // falando, a primeira palavra às vezes se perde
+const MIGHT = new RegExp(String.raw`(?<![\p{L}])${MAKE_OR_WANT}(?![\p{L}])(?:[\s,.:]+[\p{L}\d'’-]+){0,9}?[\s,.:]+(?<!(?:^|\s)(?:o|os|as|do|da|dos|das|no|na|ao|[dn]?ess[ea]|[dn]?est[ea]|the|this|that|el|la|del|al)\s)(?:${THING}|${KINDS})${NOT_ABOUT}`, 'iu');
+// "Cria um sistema solar", "make a space shooter": nenhuma lista de coisas dá conta. Verbo de criar com "um" na
+// frente já basta para perguntar à IA, menos o que é claramente outra tarefa ou é para fazer na página aberta.
+const NOT_CODE = String.raw`(?:resum\p{L}*|summar\p{L}+|list\p{L}*|playlists?|imag\p{L}+|pictures?|photos?|fotos?|figurinh\p{L}+|logos?|wallpaper\p{L}*|pesquisa|search|busca|research|compara\p{L}+|comparison|cota[cç]\p{L}+|contas?|accounts?|e-?mails?|mensage[mn]s?|messages?|posts?|coment\p{L}+|comments?|pedidos?|orders?|compras?|purchase|downloads?|tradu\p{L}+|translation|reservas?|reservation|booking|event[oa]?s?|lembretes?|reminders?|text\p{L}*|poem\p{L}*|poesia|hist[oó]rias?|stor(?:y|ies)|receitas?|recipes?|recetas?|roteiros?|scripts?|planos?|plans?|pergunt\p{L}+|questions?|preguntas?|piadas?|jokes?|chistes?|m[uú]sicas?|songs?|canci[oó]n|v[ií]deos?|not[ae]s?|notes?|document\p{L}*|planilhas?|spreadsheets?|apresenta\p{L}+|presentations?|slides?|tabs?|abas?|pastas?|folders?|backup|login|cadastro|relat[oó]rios?|reports?|favor|bit|lot|pouco|poco|call|liga[cç][aã]o|copy|c[oó]pia|screenshot|print)`;
+const MAKES_SOMETHING = new RegExp(START + VERB + FOR_ME + String.raw`\s+(?:um|uma|un|una|an?|outr[oa]|otr[oa]|another)\s+(?!(?:[\p{L}\d'-]+\s+){0,2}?${NOT_CODE}(?![\p{L}]))[\p{L}]`, 'iu');
+const ON_PAGE = /(?<![\p{L}])(?:aqui|aqu[ií]|ac[aá]|here|nel[ea]|in it|n?ess[ea]s?|n?est[ea]s?|n?isso|this|that|these)(?![\p{L}])/iu;
+const BARE = new RegExp(String.raw`^\s*(?:um|uma|un|una|an?)\s+(?:[\p{L}\d'-]+\s+){0,3}?(?:${THING}|${KINDS})${NOT_ABOUT}`, 'iu');   // falando, a primeira palavra às vezes se perde
 /** Pode ser pedido de criar ("quero um jogo de nave", "um jogo estilo pixel art"), mas também de achar pronto: a IA decide. */
 export function mightAskToBuild(msg: string): boolean {
-  return !asksToBuild(msg) && msg.length < 500 && (MIGHT.test(msg) || BARE.test(msg)) && !ELSEWHERE.test(msg) && !/^\s*(?:como|how|por ?qu[eê]|why|what|o que|qual|quem|who|qui[eé]n)\b/i.test(msg);
+  return !asksToBuild(msg) && msg.length < 500 && (MIGHT.test(msg) || BARE.test(msg) || (MAKES_SOMETHING.test(msg) && !ON_PAGE.test(msg))) && !ELSEWHERE.test(msg) && !/^\s*(?:como|how|por ?qu[eê]|why|what|o que|qual|quem|who|qui[eé]n)\b/i.test(msg);
 }
-export const buildOrFind = (msg: string): string => `A person is talking to a web browser that can also BUILD small things by itself (a game, a web page, a calculator, a timer, an animation) by writing the code. The words may come from speech recognition, so small mistakes or a missing first word are normal.
+/** where: o título da aba aberta, para não criar do zero o que era para fazer num editor que já está na tela. */
+export const buildOrFind = (msg: string, where = ''): string => `A person is talking to a web browser that can also BUILD small things by itself (a game, a web page, a calculator, a timer, an animation) by writing the code. The words may come from speech recognition, so small mistakes or a missing first word are normal.
 Decide what they want:
 BUILD = they want a new one made for them now. A wish for a kind of game or tool counts ("I want a space game", "a pixel art game").
 OTHER = anything else: to find, open, play, buy, download or read about one that already exists, a question, a list, text, a picture, a video, or work on a site. Also OTHER: a site or app whose job needs the internet or other people's content (watch movies, convert files, shop, chat).
+Also OTHER: something to be made inside the page they have open, when that page is an editor, a document or a design tool.
 Reply with one word, BUILD or OTHER.
-They said: ${JSON.stringify(msg.slice(0, 400))} ->`;
+${where ? `Page open now: ${JSON.stringify(where.slice(0, 100))}\n` : ''}They said: ${JSON.stringify(msg.slice(0, 400))} ->`;
 export const saysBuild = (reply: unknown): boolean => /^\W*BUILD\b/i.test(String(reply ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim());
 
 /** Tira o que alguns modelos põem em volta do documento (cerca de markdown, conversa). null = não veio página. */

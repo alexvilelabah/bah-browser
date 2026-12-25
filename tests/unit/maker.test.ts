@@ -19,10 +19,13 @@ test('falando: outros jeitos de pedir para criar', () => {
     assert.equal(asksToBuild(m), true, m);
 });
 test('na dúvida entre criar e achar pronto, a IA decide', () => {
-  for (const m of ['Quero um jogo de nave', 'Um jogo estilo pixel arte.', 'Eu queria um joguinho de plataforma', 'Preciso de um cronômetro de 5 minutos', 'I want a pixel art game', 'Me gustaría un juego', 'Quero jogar um jogo de corrida', 'Quero comprar um relógio'])
+  for (const m of ['Quero um jogo de nave', 'Um jogo estilo pixel arte.', 'Eu queria um joguinho de plataforma', 'Preciso de um cronômetro de 5 minutos', 'I want a pixel art game', 'Me gustaría un juego', 'Quero jogar um jogo de corrida', 'Quero comprar um relógio',
+    'Can you create a space shooter with explosions and sound?', 'Build me a drum machine I can play with the mouse.', 'Cria um sistema solar interativo', 'Quero um tetris', 'Make a fireworks show', 'Faz uma árvore de natal piscando'])
     assert.equal(mightAskToBuild(m), true, m);
-  for (const m of ['faz um jogo', 'abre o jogo', 'Quero que o jogo fique mais rápido', 'como eu faço um jogo?', 'quem criou um jogo assim?', 'cria um jogo neste editor', 'qual a cotação do dólar?', 'toca uma música do Tupac', 'quero ouvir Djavan'])
+  for (const m of ['faz um jogo', 'abre o jogo', 'Quero que o jogo fique mais rápido', 'como eu faço um jogo?', 'quem criou um jogo assim?', 'cria um jogo neste editor', 'qual a cotação do dólar?', 'toca uma música do Tupac', 'quero ouvir Djavan',
+    'Faz um resumo desta página', 'cria uma playlist de rock', 'create a small red house here', 'cria uma casa aqui', 'write an email to John', 'Me faz um favor', 'cria uma imagem de um gato', 'faz uma comparação de preço', 'Make this text bold'])
     assert.equal(mightAskToBuild(m), false, m);
+  assert.match(buildOrFind('cria um cubo', 'three.js editor'), /Page open now: "three\.js editor"\nThey said/);
   assert.match(buildOrFind('quero um "jogo"'), /They said: "quero um \\"jogo\\"" ->$/);
   for (const r of ['BUILD', ' **BUILD**.', '<think>hm, OTHER?</think>\nBUILD']) assert.equal(saysBuild(r), true, r);
   for (const r of ['OTHER', '', null, 'REBUILD', 'I would BUILD']) assert.equal(saysBuild(r), false, String(r));

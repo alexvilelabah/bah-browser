@@ -24,6 +24,15 @@ export function detectSpokenLang(text: string, fallback: SpokenLang = 'en', marg
   return best;
 }
 
+/** Diz à IA em que idioma responder: com a página ou a busca noutra língua, o modelo local trocava no meio.
+ *  Só quando o idioma do pedido é claro (os três fallbacks concordam); senão '' e a IA decide. */
+export function saidInNote(text: string): string {
+  const l = detectSpokenLang(text, 'en');
+  if (detectSpokenLang(text, 'pt') !== l || detectSpokenLang(text, 'es') !== l) return '';
+  const name = { en: 'English', pt: 'Portuguese', es: 'Spanish' }[l];
+  return ` The user just spoke ${name}: write every word you say in ${name}, even if the page or the web text is in another language.`;
+}
+
 /** Tira o que não se fala: código, markdown, links, emoji. */
 export function cleanForSpeech(text: string): string {
   return String(text || '')

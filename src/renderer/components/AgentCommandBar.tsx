@@ -1,4 +1,5 @@
 import { asksToMakeHere } from '../../shared/page-edit';
+import { asksWhatItDoes } from '../../shared/about-bah';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { t, getLang, setLang, LANGS, Lang } from '../i18n';
 import { BrowserAction, formatAction } from '../page-executor';
@@ -30,7 +31,7 @@ export interface StepRecord {
 
 export type AgentProgressEvent =
   | { kind: 'status'; message: string }
-  | { kind: 'manual_help'; message: string; instruction: string; onContinue: () => void }
+  | { kind: 'manual_help'; message: string; instruction: string; onContinue: (byHand?: boolean) => void }
   | { kind: 'confirm'; message: string; label: string; risk: string; onConfirm: () => void; onCancel: () => void }
   | { kind: 'plan_preview'; goal: string; steps: string[]; autoRunMs?: number; onApprove: () => void; onEdit: (goal: string) => void; onCancel: () => void; onHold?: () => void }
   | { kind: 'thought'; message: string; acting?: boolean }
@@ -556,7 +557,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   const [notInstalled, setNotInstalled] = useState(false);
   const [startMsg, setStartMsg] = useState('');
   const abortRef = useRef<AbortController | null>(null);
-  const manualContinueRef = useRef<(() => void) | null>(null);
+  const manualContinueRef = useRef<((byHand?: boolean) => void) | null>(null);
   const confirmActionsRef = useRef<{ onConfirm: () => void; onCancel: () => void } | null>(null);
   const planCbRef = useRef<{ approve: () => void; edit: (goal: string) => void; cancel: () => void; hold?: () => void } | null>(null);
   // Quando o cartão do plano se executa sozinho (App.tsx); null = contagem parada.
@@ -897,6 +898,8 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
       runChat(msg);
       return;
     }
+    // "O que você sabe fazer?": o classificador mandava procurar isso na web.
+    if (asksWhatItDoes(msg) && !voiceOn()) { pendingSuggestionRef.current = null; runChat(msg); return; }
     // 1) Ações determinísticas de ALTA confiança (0 token, instantâneas) passam NA FRENTE da IA —
     //    um erro do classificador nunca pode quebrar supercut/preço/notícia/download/playlist.
     if (detectQuickAction(msg)) { pendingSuggestionRef.current = null; runAgent(msg); return; }
@@ -1152,7 +1155,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     // para o que está pensando, lê e decide — ajustar, mudar de rumo ou encerrar). Se a
     // tarefa estava parada em "Preciso de você", a resposta da pessoa conta como continuar.
     if (loading && !chatLoading && onInterject) {
-      if (manualContinueRef.current) handleContinueAfterManualHelp();
+      if (manualContinueRef.current) handleContinueAfterManualHelp('message');   // falar outra coisa não é ter resolvido
       if (onInterject(msg)) { push({ kind: 'chat-user', text: msg }); if (spokenText === undefined) setInput(''); }
       return;
     }
@@ -1216,13 +1219,13 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     if (actions) (ok ? actions.onConfirm : actions.onCancel)();
   };
 
-  const handleContinueAfterManualHelp = () => {
+  const handleContinueAfterManualHelp = (how?: unknown) => {
     const resume = manualContinueRef.current;
     if (!resume) return;
     manualContinueRef.current = null;
     setManualHelp(null);
     push({ kind: 'event', event: { kind: 'status', message: 'Continuing after the manual intervention...' } });
-    resume();
+    resume(how !== 'message');
   };
 
   // ── Gerenciador de modelos Ollama ──

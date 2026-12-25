@@ -3,6 +3,7 @@ import type { ObservedState } from './page-executor';
 import { googleLocaleParams } from './i18n';
 import { aiMayRecord } from './incognito';
 import { wantsDownloadedFile } from '../shared/recent-files';
+import { pointsAtListed } from '../shared/voice-intent';
 
 export interface SiteShortcut {
   id: string;
@@ -846,7 +847,7 @@ export function detectQuickAction(command: string, opts?: { forceImage?: boolean
     // do usuário. !IS_WHO_QUESTION: "quem é o cara que aparece no vídeo" é curiosidade.
     // "Abra o YouTube e me diga o nome do primeiro vídeo": quer a resposta, não um vídeo chamado "me diga".
     const wantsAnswer = /\b(?:e|and|y)\s+(?:me\s+)?(?:diga|diz|conte|conta|fale|fala|leia|resum\w+|tell|say|read|summari\w+|dime|lee)\b/.test(n);
-    if (!wantsAnswer && !isDownload && !phraseCue && !pageCue && !IS_STOP_CONTROL_VERB.test(n) && !REFERS_TO_MY_PLAYLIST.test(n) && !IS_WHO_QUESTION.test(n) && !IS_CANNOT.test(n)
+    if (!wantsAnswer && !pointsAtListed(command) && !isDownload && !phraseCue && !pageCue && !IS_STOP_CONTROL_VERB.test(n) && !REFERS_TO_MY_PLAYLIST.test(n) && !IS_WHO_QUESTION.test(n) && !IS_CANNOT.test(n)
         && ((watchVerb && mediaWord) || someoneDoing)) {
       const STRIP = new Set(('mostre mostra mostrar mostrem me te ver veja vejam quero queria quiero assistir assista abre abra abrir ' +
         'toca tocar toque coloca colocar coloque poe poem bota botar pon poner ponme ponga ponte reproduz reproduzir reproducir reproduce alguem gente algum alguma ' +
@@ -966,10 +967,11 @@ function inferShortcutFromIntent(command: string): SiteShortcut | undefined {
   // "encontrar um site que gera video", "ferramenta gratis sem login", "criar video"
   // are web-research tasks — let the agent decide (it will use Google).
   const findOrCreateIntent = /\b(gerar|gera|gere|gerador|criar|cria|crie|produzir|montar|encontrar|encontre|achar|ache|recomend\w*|melhor(es)?|site|sites|ferramenta|ferramentas|plataforma|aplicativo|gratis|gratuito|sem\s+login|sem\s+cadastro|sem\s+conta|generat\w*|creat\w*|make|build|find|search|best|tool|tools|platform|app|free|without\s+(?:login|account|signup))\b/.test(normalized);
-  if (findOrCreateIntent) return undefined;
+  if (findOrCreateIntent || pointsAtListed(command)) return undefined;
   // "video"/"videos" alone is ambiguous — only treat as a YouTube intent when paired
   // with a watch/play verb. Music/clip/show context is YouTube on its own.
-  const musicContext = /\b(clipe|clip|musica|musicas|cancao|show|ao vivo|song|songs|track|live)\b/.test(normalized);
+  // "Show me the Eiffel Tower" é mostrar, não um show.
+  const musicContext = /\b(clipe|clip|musica|musicas|cancao|show(?!\s+(?:me|us|the|my|a|an|on|in)\b)|ao vivo|song|songs|track|live)\b/.test(normalized);
   const watchVideo = /\b(video|videos)\b/.test(normalized) && /\b(assistir|assista|tocar|toque|play|ver|veja|abrir|abra|ouvir|youtube|watch|open|see|listen)\b/.test(normalized);
   const watchVerbOnly = /\b(assistir|tocar|play|watch)\b/.test(normalized);
   if (musicContext || watchVideo || watchVerbOnly) return SITE_SHORTCUTS.find(site => site.id === 'youtube');

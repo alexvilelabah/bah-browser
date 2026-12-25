@@ -39,10 +39,22 @@ export function asksForScreen(text: string): boolean {
 }
 
 /** Só quer a resposta: "qual a cotação do dólar?", "me conta quem foi Santos Dumont". */
-export function onlyWantsAnswer(text: string): boolean {
+export function onlyWantsAnswer(text: string, onSite = false): boolean {
   const { ask, told } = core(text);
   if (!ask || asksForScreen(text) || HERE.test(ask) || MINE.test(ask) || TO_BAH.test(ask)) return false;
-  return told || ASKING.test(ask) || UNMARKED.test(ask) || /\?\s*$/.test(ask) || FIND.test(ask);
+  return told || ASKING.test(ask) || UNMARKED.test(ask) || /\?\s*$/.test(ask) || (FIND.test(ask) && !onSite);   // num site aberto, "procura um teclado" é procurar ali
+}
+
+/** "Toca o segundo vídeo", "open the first one": é da lista que está na tela, não um nome pra buscar. */
+export const pointsAtListed = (text: string): boolean => LISTED.test(String(text || '').trim());
+const LISTED = /(?<![\p{L}])(?:primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|[uú]ltim[oa]|first|second|third|fourth|fifth|last|primer[oa]?|tercer[oa]?)\s+(?:v[ií]deos?|clipes?|clips?|m[uú]sicas?|songs?|canci[oó]n|resultados?|results?|links?|op[cç][aã]o|option|item|one|filmes?|movies?)(?:\s+(?:da\s+lista|na\s+lista|a[ií]|on\s+the\s+(?:list|page)|de\s+la\s+lista))?\s*[.!?]*$/iu;
+
+/** "Legal. Agora acha um teclado": o elogio e o "agora" iam parar dentro da busca. */
+export function dropOpener(text: string): string {
+  const s = String(text || '');
+  const cut = s.replace(/^\s*(?:nice|cool|great|good|perfect|awesome|thanks|thank you|ok(?:ay)?|all right|alright|legal|beleza|boa|[oó]timo|massa|certo|valeu|perfeito|obrigad[oa]|genial|vale|gracias)(?:\s*[.!]+\s+|\s*,\s+(?=(?:(?:and|e|y)\s+)?(?:now|agora|ahora)(?![\p{L}])))/iu, '')
+    .replace(/^\s*(?:(?:and|e|y)\s+)?(?:now|agora|ahora)[\s,]+(?=\S)/iu, '');
+  return cut.trim().length > 3 ? cut : s;
 }
 
 const EMPTY = new Set(('o a os as um uma uns umas de do da dos das em no na nos nas e ou que qual quais quem quando onde como quanto quanta quantos ' +
@@ -51,8 +63,8 @@ const EMPTY = new Set(('o a os as um uma uns umas de do da dos das em no na nos 
   'el la los las un una unos unas del y en con es son qué cuál quién cuándo dónde cómo cuánto hoy ahora todo bien').split(' '));
 
 /** O que buscar ANTES mesmo de a IA pensar (ganha uma volta inteira). null = a pergunta depende da conversa. */
-export function firstSearch(text: string): string | null {
-  if (!onlyWantsAnswer(text)) return null;
+export function firstSearch(text: string, onSite = false): string | null {
+  if (!onlyWantsAnswer(text, onSite)) return null;
   const { ask } = core(text);
   if (HE_SHE.test(ask)) return null;   // "e onde ele nasceu?"
   const words = ask.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
