@@ -40,7 +40,8 @@ export function parseNvidiaSmi(line: string): GpuStats | null {
     util: Math.round(util),
     memUsedGb: used / 1024,
     memTotalGb: total / 1024,
-    temp: num(parts[3]),
+    // Alguns drivers mandam casas decimais (31.45): na barra só interessa o grau inteiro.
+    temp: num(parts[3]) === null ? null : Math.round(num(parts[3])!),
     watts: num(parts[4]),
     name: parts.slice(5).join(',').trim(),
   };

@@ -34,7 +34,7 @@ const api = () => (window as any).electronAPI;
 // Página de espera: fundo de planta baixa com blocos acendendo, em poucos quadros (não pesa na placa de vídeo).
 export const waitingPage = (title: string): string => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title.replace(/[<&]/g, '')}</title><style>
 html,body{height:100%;margin:0}body{display:grid;place-items:center;background:#1f1e1c linear-gradient(#ffffff0a 1px,transparent 1px) 0 0/100% 32px,#1f1e1c;background-image:linear-gradient(#ffffff0a 1px,transparent 1px),linear-gradient(90deg,#ffffff0a 1px,transparent 1px);background-size:32px 32px}
-div{display:grid;grid-template-columns:repeat(4,28px);gap:6px}i{height:28px;border-radius:6px;background:#d97757;opacity:.12;animation:b 2.4s steps(6) infinite}body.off i{animation:none}@keyframes b{40%{opacity:.9}80%{opacity:.12}}
+div{display:grid;grid-template-columns:repeat(4,28px);gap:6px}i{height:28px;border-radius:6px;background:#6fd3ad;opacity:.12;animation:b 2.4s steps(6) infinite}body.off i{animation:none}@keyframes b{40%{opacity:.9}80%{opacity:.12}}
 </style></head><body><div>${Array.from({ length: 12 }, (_, i) => `<i style="animation-delay:${((i * 7) % 12) * 0.2}s"></i>`).join('')}</div></body></html>`;
 
 // Rodam dentro da página da criação.

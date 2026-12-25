@@ -113,7 +113,7 @@ export default function WebViewContainer({ tabs, activeTabId, webviewRefs, onUpd
             width: '100%',
             height: '100%',
             display: tab.id === activeTabId ? 'flex' : 'none',
-            backgroundColor: '#262624',
+            backgroundColor: '#212121',
           }}
           // @ts-ignore
           allowpopups="true"

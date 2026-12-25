@@ -1106,7 +1106,7 @@ function createWindow(): void {
     titleBarStyle: 'hidden',
     autoHideMenuBar: true,
     show: false,   // só mostra no ready-to-show → abre já pintada, sem flash/janela vazia
-    backgroundColor: '#1f1e1d',
+    backgroundColor: '#1a1a1a',
     // Em DEV (rodando pelo .bat), seta o ícone da janela/barra de tarefas pro logo novo.
     // No app EMPACOTADO o executável já leva o ícone (electron-builder), e build/ não é
     // embarcado — por isso só no dev.
@@ -1221,7 +1221,7 @@ function createWindow(): void {
     attachJsDialogs(wc, () => mainWindow);   // alert/confirm: caixa do Bah ou política do agente (não a nativa que trava)
     // Fundo ESCURO do webview antes da página pintar — mata o "flash branco" ao abrir aba/site novo
     // (a UI é escura; sem isto o Chromium pinta BRANCO até o 1º frame da página). Igual ao Chrome.
-    try { (wc as any).setBackgroundColor('#262624'); } catch {}
+    try { (wc as any).setBackgroundColor('#212121'); } catch {}
     // Indicador de som na aba (igual ao Chrome). O Chromium avisa quando a aba passa a
     // EMITIR áudio de verdade — vídeo mudo não conta. Só avisa o renderer (que acha a aba
     // dona pelo wcId); não mexe em som/autoplay.

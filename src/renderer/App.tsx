@@ -49,6 +49,7 @@ import { asksToBuild, buildOrFind, mightAskToBuild, saysBuild, asksToChange, ask
 import { searchUrlFor, isNewTabPage, onSearchEngineChange, syncSearchEngineToMain } from './search-engine';
 import BookmarksBar from './components/BookmarksBar';
 import SiteIcon from './components/SiteIcon';
+import IncognitoIcon from './components/IncognitoIcon';
 import IncognitoPage from './components/IncognitoPage';
 import { canDiscard, isIncognitoBlank, mayRecord, opensIncognito } from '../shared/incognito';
 import { incognitoReady, setAiIncognitoProbe } from './incognito';
@@ -1987,7 +1988,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               >
                 {/* Nova aba anônima (o "Nova janela anônima" do Chrome, em aba): Ctrl+Shift+N. */}
                 <button className="menu-item" onClick={() => { setMenuOpen(false); void openIncognitoTab(); }} title={t('incog.menuTitle')}>
-                  <span className="menu-ic">🕶️</span>
+                  <span className="menu-ic incog"><IncognitoIcon size={17} /></span>
                   <span className="menu-label">{t('incog.newTab')}</span>
                   <span className="menu-kbd">{INCOGNITO_KEY}</span>
                 </button>
@@ -2011,37 +2012,37 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                 <button className="menu-item" onClick={() => toggleAdblock()} title={t('menu.adblockTitle')}>
                   <span className="menu-ic">🛡️</span>
                   <span className="menu-label">{t('menu.adblock')}</span>
-                  <span className={`menu-switch ${adblockOn ? 'on' : ''}`}>{!adblockOn ? 'OFF' : (adblockActive ? 'ON' : 'BYPASS')}</span>
+                  <span className={`menu-switch ${adblockOn ? 'on' : ''}`}>{!adblockOn ? t('menu.off') : (adblockActive ? t('menu.on') : t('menu.paused'))}</span>
                 </button>
                 <button className="menu-item" onClick={() => toggleHwAccel()} title={t('menu.hwAccelTitle')}>
                   <span className="menu-ic">⚡</span>
                   <span className="menu-label">{t('menu.hwAccel')}</span>
-                  <span className={`menu-switch ${hwAccelOn ? 'on' : ''}`}>{hwAccelOn ? 'ON' : 'OFF'}</span>
+                  <span className={`menu-switch ${hwAccelOn ? 'on' : ''}`}>{hwAccelOn ? t('menu.on') : t('menu.off')}</span>
                 </button>
                 <button className="menu-item" onClick={() => toggleMemSaver()} title={t('menu.memSaverTitle')}>
                   <span className="menu-ic">💤</span>
                   <span className="menu-label">{t('menu.memSaver')}</span>
-                  <span className={`menu-switch ${memSaverOn ? 'on' : ''}`}>{memSaverOn ? 'ON' : 'OFF'}</span>
+                  <span className={`menu-switch ${memSaverOn ? 'on' : ''}`}>{memSaverOn ? t('menu.on') : t('menu.off')}</span>
                 </button>
                 <button className="menu-item" onClick={() => toggleTorrentSeed()} title={t('menu.torrentSeedTitle')}>
                   <span className="menu-ic">🌱</span>
                   <span className="menu-label">{t('menu.torrentSeed')}</span>
-                  <span className={`menu-switch ${torrentSeed ? 'on' : ''}`}>{torrentSeed ? 'ON' : 'OFF'}</span>
+                  <span className={`menu-switch ${torrentSeed ? 'on' : ''}`}>{torrentSeed ? t('menu.on') : t('menu.off')}</span>
                 </button>
                 <button className="menu-item" onClick={() => toggleYtSkipAds()} title={t('menu.ytSkipAdsTitle')}>
                   <span className="menu-ic">👻</span>
                   <span className="menu-label">{t('menu.ytSkipAds')}</span>
-                  <span className={`menu-switch ${ytSkipAds ? 'on' : ''}`}>{ytSkipAds ? 'ON' : 'OFF'}</span>
+                  <span className={`menu-switch ${ytSkipAds ? 'on' : ''}`}>{ytSkipAds ? t('menu.on') : t('menu.off')}</span>
                 </button>
                 <button className="menu-item" onClick={() => toggleYtDlButton()} title={t('menu.ytDlButtonTitle')}>
                   <span className="menu-ic">⬇️</span>
                   <span className="menu-label">{t('menu.ytDlButton')}</span>
-                  <span className={`menu-switch ${ytDlButton ? 'on' : ''}`}>{ytDlButton ? 'ON' : 'OFF'}</span>
+                  <span className={`menu-switch ${ytDlButton ? 'on' : ''}`}>{ytDlButton ? t('menu.on') : t('menu.off')}</span>
                 </button>
                 <button className="menu-item" onClick={() => { setMenuOpen(false); setDownloadsOpen(true); setDlSettingsOpen(true); }} title={t('menu.dlManagerTitle')}>
                   <span className="menu-ic">⚙️</span>
                   <span className="menu-label">{t('menu.dlManager')}</span>
-                  <span className={`menu-switch ${dlEngine.enabled ? 'on' : ''}`}>{dlEngine.enabled ? `${dlEngine.connections}×` : 'OFF'}</span>
+                  <span className={`menu-switch ${dlEngine.enabled ? 'on' : ''}`}>{dlEngine.enabled ? `${dlEngine.connections}×` : t('menu.off')}</span>
                 </button>
                 <button className="menu-item" onClick={() => toggleReadPage()} title={t('menu.readPageTitle')}>
                   <span className="menu-ic">{pageSpeaking ? '⏹️' : '🔊'}</span>

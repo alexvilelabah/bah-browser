@@ -1204,7 +1204,12 @@ function extractSearchQuery(command: string, site: SiteShortcut): string {
   q = q
     .replace(/\b(abrir|abre|abr[aã]|entrar|ir|vai|va|no|na|em|de|do|da|dos|das|um|uma|uns|umas|o|a|os|as|me|diga|dizer|fale|qual|titulo|t[ií]tulo|nome|aberto|aberta|pesquisar|pesquise|buscar|busque|procure|clicar|clique|clip|clipe|video|v[ií]deo|videos|v[ií]deos|musica|m[uú]sica|musicas|m[uú]sicas|can[cç][aã]o|show|ao vivo|dar|like|curtir|gostei|assistir|tocar|play|deixar|deixe|fazer|postar|publicar|coment[aá]rio|comentar|comment|comments|legal|bom|boa|top|massa|ingles|ingl[eê]s|portugues|portugu[eê]s|open|watch|search|find|look|show|listen|download|save|get|grab|the|of|for|to|on|song|songs|track|movie)\b/ig, ' ')
     .replace(/\s+/g, ' ')
-    .replace(/^(e|and|com)\s+/i, '')
+    .replace(/^\s*(?:(?:la|el|the)\s+)?(?:(?:em|in|en)\s+)?(?:(?:english|portuguese|spanish|espa[nñ]ol|espanhol)\s+)?(?=(?:e|and|y)\s)/i, '')
+    // "abre a wikipedia em português E PROCURA POR x": a emenda e o verbo não são o assunto. O verbo só
+    // sai com a emenda antes ou o "por" depois: "Busca Implacável" é nome de filme.
+    .replace(/^\s*(?:e|and|y)\s+(?:procur\w*|pesquis\w*|busc\w*|busque|search|look|find)\s+(?:(?:por|for)\s+)?/i, '')
+    .replace(/^\s*(?:procur\w*|pesquis\w*|busc\w*|busque|search|look|find)\s+(?:por|for)\s+/i, '')
+    .replace(/^\s*(e|and|com)\s+/i, '')
     .replace(/\s+(e|and|com|do|da|de|no|na|o|a)[\s.,;:!?]*$/i, '')
     .replace(/\bsnoop\s+doog\b/i, 'snoop dogg')
     .replace(/\s+(e|and|com|do|da|de|no|na|o|a)[\s.,;:!?]*$/i, '')

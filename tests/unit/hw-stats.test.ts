@@ -21,6 +21,8 @@ test('parseNvidiaSmi: linha da RTX vira números (GB, °C, W)', () => {
   assert.strictEqual(g!.temp, 26);
   assert.strictEqual(g!.watts, 30.06);
   assert.strictEqual(g!.name, 'NVIDIA GeForce RTX 5070 Ti');
+  // driver que manda casas decimais: na barra só o grau inteiro
+  assert.strictEqual(parseNvidiaSmi('0, 14994, 16303, 31.45, 30.06, RTX')!.temp, 31);
 });
 
 test('parseNvidiaSmi: campo que a placa não informa vira null; lixo vira null', () => {

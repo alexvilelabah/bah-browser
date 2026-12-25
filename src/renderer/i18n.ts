@@ -141,6 +141,7 @@ const dict: Record<Lang, Record<string, string>> = {
     'menu.favorites': 'Favorites',
     'menu.save': '+ Save',
     'menu.noFavorites': 'No favorites yet.',
+    'menu.on': 'ON', 'menu.off': 'OFF', 'menu.paused': 'PAUSED',
     'menu.language': 'Language',
     // Assistente / configurações
     'assist.title': 'Assistant',
@@ -830,6 +831,7 @@ const dict: Record<Lang, Record<string, string>> = {
     'menu.favorites': 'Favoritos',
     'menu.save': '+ Salvar',
     'menu.noFavorites': 'Nenhum favorito ainda.',
+    'menu.on': 'SIM', 'menu.off': 'NÃO', 'menu.paused': 'PAUSADO',
     'menu.language': 'Idioma',
     'assist.title': 'Assistente',
     'assist.settings': 'Configurações',
@@ -1514,6 +1516,7 @@ const dict: Record<Lang, Record<string, string>> = {
     'menu.favorites': 'Favoritos',
     'menu.save': '+ Guardar',
     'menu.noFavorites': 'Aún no hay favoritos.',
+    'menu.on': 'SÍ', 'menu.off': 'NO', 'menu.paused': 'EN PAUSA',
     'menu.language': 'Idioma',
     'assist.title': 'Asistente',
     'assist.settings': 'Configuración',

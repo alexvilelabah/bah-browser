@@ -1826,7 +1826,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
             ))}
           </div>
         )}
-        {feed.length === 0 && isStartupTab && (
+        {feed.length === 0 && isStartupTab && !showSettings && (
           <div className="feed-empty">
             {!aiSettings.apiKey && !localSettings.enabled && (
               <div className="ai-onboard">
