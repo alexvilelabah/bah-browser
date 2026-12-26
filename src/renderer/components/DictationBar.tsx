@@ -3,7 +3,7 @@ import React, { useEffect, useRef } from 'react';
 import { t } from '../i18n';
 import { BARS_PER_SECOND, type Dictation } from '../dictation';
 
-const BAR = 3, STEP = 5;   // largura da barra e distância entre elas, em pixels
+const BAR = 1.5, STEP = 4;   // largura da barra e distância entre elas, em pixels
 
 export default function DictationBar({ dictation, busy, onDone, onCancel }: { dictation: Dictation; busy: boolean; onDone: () => void; onCancel: () => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);

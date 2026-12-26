@@ -1939,7 +1939,7 @@ body {
 .agent-side-panel-host .composer-mic:disabled { opacity:0.4; cursor:default; }
 /* Ditando: cancelar, o gráfico da voz e o ✓, no lugar dos botões. */
 .agent-side-panel-host .dictation .composer-mic { width:30px; height:30px; font-size:12px; color:var(--text-primary); }
-.dictation-wave { flex:1 1 0; min-width:0; height:30px; color:var(--accent); -webkit-mask-image:linear-gradient(90deg, transparent, #000 18%); }
+.dictation-wave { flex:1 1 0; min-width:0; height:18px; color:#d4d4d4; -webkit-mask-image:linear-gradient(90deg, transparent, #000 18%); }
 .dictation.busy .dictation-wave { opacity:.4; }
 .dictation-clock { flex:0 0 auto; min-width:30px; text-align:right; font-size:12px; color:var(--text-secondary); font-variant-numeric:tabular-nums; }
 /* Esfera da conversa por voz (VoiceOrb): só existe com a voz ligada. */
