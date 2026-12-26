@@ -43,7 +43,11 @@ function CodeView({ job, hold }: { job: MakerJob; hold: boolean }) {
     let open: HTMLDivElement | null = null;   // a linha ainda incompleta
     const flush = () => {
       if (holdRef.current || box.clientHeight < 24) return;   // arrastaram tudo para baixo: ninguém está vendo o código
-      const { thinking, code } = liveText(jobRef.current.prefix, jobRef.current.raw || jobRef.current.code);
+      const { raw } = jobRef.current;
+      const live = liveText(jobRef.current.prefix, raw || jobRef.current.code);
+      const { thinking } = live;
+      // Num conserto não vem página, vêm só os trechos que mudam: mostra esses.
+      const code = live.code || (/^[\s`]*(?:html)?\s*<(?:swap|script|style)/i.test(raw.slice(raw.lastIndexOf('</think>') < 0 ? 0 : raw.lastIndexOf('</think>') + 8)) ? raw.slice(raw.lastIndexOf('</think>') < 0 ? 0 : raw.lastIndexOf('</think>') + 8) : '');
       const follow = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
       const frag = document.createDocumentFragment();
       const feed = (text: string, from: number, plan: boolean): number => {
@@ -67,6 +71,21 @@ function CodeView({ job, hold }: { job: MakerJob; hold: boolean }) {
     return () => { clearInterval(timer); flush(); };
   }, [job.id, job.round, job.working]);
   return <div ref={boxRef} className="mk-code" />;
+}
+
+/** Quantos tokens este pedido já usou, e a velocidade agora. Pelas letras que chegam (como no resto do Bah), então vale para qualquer IA. */
+function TokenCount({ job }: { job: MakerJob }) {
+  const [, again] = useState(0);
+  useEffect(() => {
+    if (!job.working) return;
+    const timer = setInterval(() => again(n => n + 1), 700);
+    return () => clearInterval(timer);
+  }, [job.id, job.working]);
+  const tokens = Math.round((job.used + job.raw.length) / 3.5);
+  if (!tokens) return null;
+  const secs = job.since ? (Date.now() - job.since) / 1000 : 0;
+  const speed = job.working && secs > 1 ? Math.round(job.raw.length / 3.5 / secs) : 0;
+  return <span className="mk-tokens">~{tokens.toLocaleString()} tok{speed > 0 && ` · ${speed} tok/s`}</span>;
 }
 
 const PHASE: Record<MakerPhase, string> = { planning: 'make.planning', writing: 'make.writing', testing: 'make.testing', fixing: 'make.fixing', ready: 'make.phaseReady', stopped: 'make.phaseStopped', failed: 'make.phaseStopped' };
@@ -123,6 +142,7 @@ export default function MakerPanel({ job, split, paused, listening, onSplit, onS
         title={t('make.drag')} onPointerDown={startDrag} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('button')) onSplit(50); }} onKeyDown={onKey}>
         <span className="mk-grip" aria-hidden="true" />
         <span className="mk-phase">{t(listening && job.working ? 'make.listening' : paused && !job.working ? 'make.phasePaused' : PHASE[job.phase])}</span>
+        <TokenCount job={job} />
         <span className="mk-parts">
           {job.parts.map((p, i) => <span key={i} className="mk-part done">✓ {p}</span>)}
           {job.working && job.current && <span className="mk-part">{job.current}…</span>}

@@ -555,11 +555,12 @@ export class AIEngine {
   private maker = false;
 
   /** O pedido de criar uma página usa o mesmo corpo de cada provedor, com a regra e o tamanho de resposta dela. */
-  private forMaker<T extends { max_tokens?: number; system?: string; messages: any[]; stream?: boolean }>(body: T): T {
+  private forMaker<T extends { max_tokens?: number; temperature?: number; system?: string; messages: any[]; stream?: boolean }>(body: T): T {
     if (!this.maker) return body;
     if (typeof body.system === 'string') { body.system = MAKER_PROMPT; body.stream = true; }   // Anthropic
     else body.messages = body.messages.map(m => (m.role === 'system' ? { ...m, content: MAKER_PROMPT } : m));
     body.max_tokens = this.outputBudget(4096);
+    delete body.temperature;   // 0 é bom para navegar; para criar, saía sempre a mesma ideia. Fica o padrão de cada IA.
     return body;
   }
 
@@ -1762,7 +1763,7 @@ export class AIEngine {
         // custom window from the single knob is sent as num_ctx too (so the budget and the
         // server can never disagree); 'auto' asks for what the measured prompt needs.
         num_ctx: numCtx,
-        ...(isReasoning ? {} : { temperature: 0 }),   // no temperature for the reasoning pass
+        ...(isReasoning || this.maker ? {} : { temperature: 0 }),   // no temperature for the reasoning pass
       },
     };
     // Modo agente precisa de JSON confiável: força a gramática JSON do Ollama para os

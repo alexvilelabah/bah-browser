@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { restorableUrl } from '../../src/shared/session-restore.ts';
-import { asksToBuild, buildOrFind, mightAskToBuild, saysBuild, asksToChange, asksToOpenCreation, asksToPause, asksToSave, asksToStop, closePage, creationFileName, creationIdOf, creationUrl, cutStages, liveText, pageFromAnswer, partInProgress, splitLive, withTitle } from '../../src/shared/maker.ts';
+import { asksToBuild, buildOrFind, mightAskToBuild, saysBuild, asksToChange, asksToOpenCreation, asksToPause, asksToSave, asksToStop, closePage, creationFileName, creationIdOf, creationUrl, cutStages, keepMissingParts, liveText, MAKER_PROMPT, drawIdea, applyParts, partsRequest, isFinished, pageFromAnswer, partInProgress, splitLive, withTitle } from '../../src/shared/maker.ts';
 
 test('pedido de criar algo do zero', () => {
   for (const m of ['faz um jogo estilo Mario Brother', 'cria um joguinho da cobrinha', 'Bah, faz um jogo de corrida', 'monta uma calculadora bonita', 'cria um site para a minha padaria', 'você consegue criar um jogo de nave?',
@@ -43,8 +43,8 @@ test('mostra só o que já chegou inteiro', () => {
   assert.equal(cutStages(head + a + '<div>oi</div>' + b).plain, false);
 });
 test('olhando uma criação: mudança, pergunta, parar e abrir', () => {
-  for (const m of ['deixa o pulo mais alto', 'muda a cor do céu', 'coloca mais inimigos', 'make it faster', 'o herói tem que ser verde']) assert.equal(asksToChange(m), true, m);
-  for (const m of ['quantas fases tem?', 'abre o youtube', 'pesquisa preço de tênis', 'obrigado', 'como eu pulo', 'open gmail', 'legal', 'cria uma playlist de rock', 'manda um e-mail para o contador']) assert.equal(asksToChange(m), false, m);
+  for (const m of ['deixa o pulo mais alto', 'muda a cor do céu', 'coloca mais inimigos', 'make it faster', 'o herói tem que ser verde', 'Quando a raposa anda, o chão some. Conserta.', 'when I jump, the hero disappears, fix it']) assert.equal(asksToChange(m), true, m);
+  for (const m of ['quantas fases tem?', 'abre o youtube', 'pesquisa preço de tênis', 'obrigado', 'como eu pulo', 'quando saiu o primeiro Mario', 'open gmail', 'legal', 'cria uma playlist de rock', 'manda um e-mail para o contador']) assert.equal(asksToChange(m), false, m);
   for (const m of ['para', 'Parar', 'stop', 'cancela isso']) assert.equal(asksToStop(m), true, m);
   assert.equal(asksToStop('para o inimigo cair devagar'), false);
   for (const m of ['abre o jogo', 'abra o jogo de novo', 'open the game', 'roda o jogo aí']) assert.equal(asksToOpenCreation(m), true, m);
@@ -92,4 +92,47 @@ test('aba com nome mesmo sem <title>', () => {
 test('salvar o que foi criado', () => {
   for (const m of ['salva o jogo', 'Salvar o jogo.', 'salva isso', 'save the game', 'salva o jogo numa pasta', 'guarda el juego', 'baixa o jogo']) assert.equal(asksToSave(m), true, m);
   for (const m of ['salva a pontuação máxima do jogador', 'coloca um botão de salvar', 'baixa um vídeo de gato']) assert.equal(asksToSave(m), false, m);
+});
+test('mudança cortada no meio: as partes que faltaram voltam da página anterior', () => {
+  const pt = (n: string, c: string) => `<script data-part="${n}">${c}</script>`;
+  const before = `<!DOCTYPE html><html><body><canvas></canvas>${pt('Cena', 'a1')}${pt('Heroi', 'b1')}${pt('Inimigos', 'c1')}${pt('Fim', 'd1')}</body></html>`;
+  const start = `<!DOCTYPE html><html><body><canvas></canvas>${pt('Cena', 'a2')}${pt('Heroi', 'b2')}`;
+  for (const tail of ['', '\n<script data-part="Inimigos">c2 pela met']) {
+    const { parts } = cutStages(keepMissingParts(before, start + tail));
+    assert.deepEqual(parts.map(p => `${p.name}:${p.code}`), ['Cena:a2', 'Heroi:b2', 'Inimigos:c1', 'Fim:d1']);
+  }
+  const whole = `${start}</body></html>`;
+  assert.equal(keepMissingParts(before, whole), whole);   // terminou: tirar uma parte foi escolha
+  assert.equal(keepMissingParts('<html><body><script>x</script></body></html>', start), start);
+});
+test('desenho, arte e 3D também são criados', () => {
+  for (const m of ['desenha um gato astronauta', 'me desenha uma paisagem em pixel art', 'draw a castle', 'dibuja un perro', 'faz um desenho de um dragão', 'cria uma cena 3D de uma cidade', 'make a 3D solar system']) assert.equal(asksToBuild(m) || mightAskToBuild(m), true, m);
+  for (const m of ['procura um desenho do Naruto', 'abre o desenho da Peppa', 'quero ver um desenho', 'desenha um círculo aqui', 'faz uma lista de desenhos']) assert.equal(asksToBuild(m) || mightAskToBuild(m), false, m);
+});
+test('a regra de criar não puxa para um tipo de jogo', () => {
+  assert.doesNotMatch(MAKER_PROMPT, /hero|platform|enem|coin|collect|obstacle|scenery|\bground\b|\blives\b|\bfall\b/i);
+});
+test('pedido aberto: o número da ideia é sorteado pelo Bah, e o pedido vai inteiro', () => {
+  const m = drawIdea('me surpreenda com um jogo', 7);
+  assert.ok(m.startsWith('me surpreenda com um jogo\n') && /build number 7\b/.test(m) && /already says what to make, ignore/.test(m));
+});
+test('conserto troca só as partes que vieram, e recusa parte cortada', () => {
+  const sc = (n: string, c: string) => `<script data-part="${n}">${c}</script>`;
+  const page = `<!DOCTYPE html><html><head><style>a{}</style></head><body><canvas></canvas>${sc('Base', '\nfunction loop(){}\nloop();\n')}\n${sc('Som', '\nfunction bip(){}\nbip();\n')}</body></html>`;
+  assert.match(partsRequest(page, 'conserta'), /The parts now are: Base, Som\./);
+  assert.equal(partsRequest('<html><body><script>x</script></body></html>', 'x'), '');
+  const novo = sc('som', "\nfunction bip(){ return '$&'; }\nbip();\n");
+  const out = applyParts(page, '<think>vou mudar <script data-part="Base">nada</script></think>\n```html\n' + novo + '\n```')!;
+  assert.ok(out.includes("return '$&'") && out.includes('function loop(){}') && (out.match(/data-part/g) || []).length === 2 && isFinished(out));
+  assert.ok(applyParts(page, '<style>b{}</style>')!.includes('<style>b{}</style>'));
+  const extra = applyParts(page, sc('Chuva', 'chove=1'))!;
+  assert.deepEqual(cutStages(extra).parts.map(p => p.name), ['Base', 'Som', 'Chuva']);
+  assert.equal(applyParts(page, sc('Som', '\nbip();\n// the rest stays the same\n')), null);   // sumiu a função que ainda é usada
+  assert.equal(applyParts(page, 'Pronto, consertei!'), null);
+  const swap = (o: string, n: string) => `<swap>\n<old>\n${o}\n</old>\n<new>\n${n}\n</new>\n</swap>`;
+  assert.ok(applyParts(page, swap('function bip(){}', "function bip(){ som('$1'); }"))!.includes("som('$1')"));
+  assert.ok(applyParts(page, swap('   function loop(){}\n     loop();', 'function loop(){ a(); }\nloop();'))!.includes('a();'));   // recuo diferente
+  assert.equal(applyParts(page, swap('function nada(){}', 'x')), null);   // trecho que não existe
+  assert.equal(applyParts(page, swap('();', 'x')), null);   // mais de um igual
+  assert.equal(applyParts(page, page), null);   // veio a página inteira: é o outro caminho
 });

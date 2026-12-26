@@ -1,23 +1,36 @@
 // "Faz um jogo estilo Mario": a IA conectada cria a página inteira e a pessoa vê nascer numa aba do Bah.
 // Aqui fica o que é puro (reconhecer o pedido, a regra dada à IA, cortar o código em partes).
 
-/** O que a IA recebe no lugar das regras do navegador: aqui ela só cria. */
-export const MAKER_PROMPT = `You build complete, working web pages: games, tools, sites, animations. The person watches the page being built live in a browser tab, so write it in stages.
+/** O que a IA recebe no lugar das regras do navegador: aqui ela só cria. Só regras TÉCNICAS (montar em partes, não
+ *  quebrar): nada que sugira gênero, cenário ou estilo. A versão antiga dizia "chão, herói, plataformas, coisas para
+ *  coletar, inimigos", e todo jogo, de qualquer IA, saía parecido. */
+export const MAKER_PROMPT = `You build complete, working web pages. The person watches the page being built live in a browser tab, so write it in stages.
 
 Output ONLY one HTML document, from <!DOCTYPE html> to </html>. No explanation, no markdown fences.
 
+What to make
+- The request decides. Whatever it leaves open (kind, theme, setting, viewpoint, mechanics, look, mood) is your own choice, made for this request. It may be typed in a hurry or come from speech recognition: read a strange word as the well-known thing it sounds like.
+- Original names and art, never look-alikes of existing ones. Make it polished and pleasant to use, with feedback when something happens. If it is something to play, it must be possible to play it through.
+
 Rules
-- Everything inside this single file: inline CSS and JavaScript, no external files, libraries, fonts, images or network. Draw art with canvas, CSS or SVG.
+- Everything inside this single file: inline CSS and JavaScript, no external files, libraries, fonts, images or network. Draw with whatever suits it: canvas, SVG, CSS, or WebGL written by hand for real 3D.
 - Give it a short <title>. Write the <style> and the visible HTML first.
-- Then split the JavaScript into 4 to 7 separate <script data-part="..."> blocks at the end of the body. data-part is a one or two word name of what appears, in the language of the request (for example "Scenery", "Hero", "Coins"). Each block must run on its own as soon as it is reached and leave something new on screen. After every block the page works without the blocks that come later.
-- For a game or animation: the first block sets up the canvas, one shared object and the running loop (requestAnimationFrame), and already draws the full scenery with its solid ground. It also creates, empty, every list and flag that later blocks share (solids, items, enemies, score, state). The loop goes through two lists, G.update and G.draw, and calls each entry like this: try { f(dt) } catch (e) { reportError(e) }, so one part can never stop the others.
-- Later blocks only add to those lists: first the hero with its controls, standing on that ground, then platforms or obstacles, then things to collect, then enemies, then score, win, lose and restart. Until the last block exists the game simply keeps running: the hero is on screen, can move, and a fall just puts it back at the start.
+- Then split the JavaScript into 4 to 7 separate <script data-part="..."> blocks at the end of the body. data-part is a one or two word name of what that block brings, in the language of the request. Each block must run on its own as soon as it is reached and leave something new on screen. After every block the page works without the blocks that come later.
+- The first block prepares what the others share and already shows something. If the page is animated, it sets up one shared object G and the running loop (requestAnimationFrame), and creates, empty, every list and flag that later blocks share. The loop goes through two lists, G.update and G.draw, and calls each entry like this: try { f(dt) } catch (e) { reportError(e) }, so one part can never stop the others. Later blocks only add to those lists.
+- Until the last block exists the page simply keeps running, with no dead end.
+- If the view can move over something larger than the window, everything that belongs to that world moves with it.
 - Never declare the same name twice in different blocks. Never use something that is only defined in a later block. Do not wait for load or DOMContentLoaded.
 - Fill the window and adapt when it is resized. Use the keyboard, and mouse or touch when it makes sense. Show the controls on screen.
-- Original characters, names and art, never look-alikes of existing ones. Make it polished: good colors, small animations, feedback when something happens. Make it playable: easy first seconds, every jump possible.
 - No localStorage, cookies, alert, prompt or confirm.
 - Write all texts in the language of the request. Keep the code compact: no long comments.
-- The person is waiting and watching. Plan in a few short lines at most (look, rules, list of parts) and start writing the document. Never draft code before the document itself.`;
+- The person is waiting and watching. Plan in a few short lines at most and start writing the document. Never draft code before the document itself. Always finish it, up to </html>.`;
+
+/** Pedido aberto ("me surpreenda"): a IA sozinha vai sempre no mais comum. Medido: 4 de 4 jogos de aventura com cristais; pedindo
+ *  "uma ideia inesperada", 3 de 4 viraram vaga-lume. Então ela lista dez ideias e o número vem sorteado daqui. */
+export const IDEAS = 10;
+export const drawIdea = (request: string, n: number): string => `${request}
+
+(If this request leaves open what to make, first jot down ten ideas, a few words each, all of different kinds from one another, and build number ${n}. If it already says what to make, ignore this note.)`;
 
 // O que vem antes do pedido, sobretudo falando: "oi, tá, então, eu queria que você…", "pode…", "vamos…".
 const START = String.raw`^\s*(?:(?:bah|oi|ol[aá]|ei|hey|hi|hello|hola|t[aá]|certo|beleza|bom|bem|agora|hoje|now|so|well|ent[aã]o|entonces|a[ií]|ok|okay|por favor|please|e|me|(?:eu\s+)?(?:quero|queria|gostaria|preciso)\s+que\s+(?:voc[eê]|vc|tu)(?:\s+me)?|(?:eu\s+)?(?:quero|queria|preciso)(?=\s+(?:criar|fazer|montar))|(?:(?:voc[eê]|vc|tu)\s+)?(?:pode|podes|poderia|podia|consegue|consegues|conseguiria)(?:\s+me)?|d[aá]\s+(?:pra|para)(?:\s+(?:voc[eê]|tu))?|vamos|vamo|bora|let['’]?s|can you|could you|would you|i\s+(?:want|need)\s+you\s+to|i['’]?d\s+like\s+you\s+to|(?:quiero|quisiera|necesito)\s+que(?:\s+me)?|puedes|podr[ií]as)[\s,.!:]+)*`;
@@ -43,18 +56,21 @@ const MIGHT = new RegExp(String.raw`(?<![\p{L}])${MAKE_OR_WANT}(?![\p{L}])(?:[\s
 // "Cria um sistema solar", "make a space shooter": nenhuma lista de coisas dá conta. Verbo de criar com "um" na
 // frente já basta para perguntar à IA, menos o que é claramente outra tarefa ou é para fazer na página aberta.
 const NOT_CODE = String.raw`(?:resum\p{L}*|summar\p{L}+|list\p{L}*|playlists?|imag\p{L}+|pictures?|photos?|fotos?|figurinh\p{L}+|logos?|wallpaper\p{L}*|pesquisa|search|busca|research|compara\p{L}+|comparison|cota[cç]\p{L}+|contas?|accounts?|e-?mails?|mensage[mn]s?|messages?|posts?|coment\p{L}+|comments?|pedidos?|orders?|compras?|purchase|downloads?|tradu\p{L}+|translation|reservas?|reservation|booking|event[oa]?s?|lembretes?|reminders?|text\p{L}*|poem\p{L}*|poesia|hist[oó]rias?|stor(?:y|ies)|receitas?|recipes?|recetas?|roteiros?|scripts?|planos?|plans?|pergunt\p{L}+|questions?|preguntas?|piadas?|jokes?|chistes?|m[uú]sicas?|songs?|canci[oó]n|v[ií]deos?|not[ae]s?|notes?|document\p{L}*|planilhas?|spreadsheets?|apresenta\p{L}+|presentations?|slides?|tabs?|abas?|pastas?|folders?|backup|login|cadastro|relat[oó]rios?|reports?|favor|bit|lot|pouco|poco|call|liga[cç][aã]o|copy|c[oó]pia|screenshot|print)`;
-const MAKES_SOMETHING = new RegExp(START + VERB + FOR_ME + String.raw`\s+(?:um|uma|un|una|an?|outr[oa]|otr[oa]|another)\s+(?!(?:[\p{L}\d'-]+\s+){0,2}?${NOT_CODE}(?![\p{L}]))[\p{L}]`, 'iu');
+const MAKES_SOMETHING = new RegExp(START + VERB + FOR_ME + String.raw`\s+(?:um|uma|un|una|an?|outr[oa]|otr[oa]|another)\s+(?!(?:[\p{L}\d'-]+\s+){0,2}?${NOT_CODE}(?![\p{L}]))[\p{L}\d]`, 'iu');
+// "Desenha um gato", "me desenha uma paisagem", "draw a castle": também se cria em código. A IA confirma, porque
+// numa página de desenho aberta o pedido é para ela.
+const DRAWS = new RegExp(START + String.raw`(?:me\s+)?(?:desenh(?:[ae]r?|asse)|pint(?:[ae]r?|asse)|ilustr(?:[ae]r?|asse)|model(?:[ae]r?|asse)|draw|paint|sketch|illustrate|dibuj(?:[ae]r?|ame)|pinta(?:me)?)` + FOR_ME + String.raw`\s+(?:um|uma|uns|umas|un|una|an?|some|o|a|the|el|la)\s+[\p{L}\d]`, 'iu');
 const ON_PAGE = /(?<![\p{L}])(?:aqui|aqu[ií]|ac[aá]|here|nel[ea]|in it|n?ess[ea]s?|n?est[ea]s?|n?isso|this|that|these)(?![\p{L}])/iu;
 const BARE = new RegExp(String.raw`^\s*(?:um|uma|un|una|an?)\s+(?:[\p{L}\d'-]+\s+){0,3}?(?:${THING}|${KINDS})${NOT_ABOUT}`, 'iu');   // falando, a primeira palavra às vezes se perde
 /** Pode ser pedido de criar ("quero um jogo de nave", "um jogo estilo pixel art"), mas também de achar pronto: a IA decide. */
 export function mightAskToBuild(msg: string): boolean {
-  return !asksToBuild(msg) && msg.length < 500 && (MIGHT.test(msg) || BARE.test(msg) || (MAKES_SOMETHING.test(msg) && !ON_PAGE.test(msg))) && !ELSEWHERE.test(msg) && !/^\s*(?:como|how|por ?qu[eê]|why|what|o que|qual|quem|who|qui[eé]n)\b/i.test(msg);
+  return !asksToBuild(msg) && msg.length < 500 && (MIGHT.test(msg) || BARE.test(msg) || ((MAKES_SOMETHING.test(msg) || DRAWS.test(msg)) && !ON_PAGE.test(msg))) && !ELSEWHERE.test(msg) && !/^\s*(?:como|how|por ?qu[eê]|why|what|o que|qual|quem|who|qui[eé]n)\b/i.test(msg);
 }
 /** where: o título da aba aberta, para não criar do zero o que era para fazer num editor que já está na tela. */
-export const buildOrFind = (msg: string, where = ''): string => `A person is talking to a web browser that can also BUILD small things by itself (a game, a web page, a calculator, a timer, an animation) by writing the code. The words may come from speech recognition, so small mistakes or a missing first word are normal.
+export const buildOrFind = (msg: string, where = ''): string => `A person is talking to a web browser that can also BUILD small things by itself (a game, a web page, a calculator, a timer, an animation, a drawing, a piece of art, a 3D scene) by writing the code. The words may come from speech recognition, so small mistakes or a missing first word are normal.
 Decide what they want:
-BUILD = they want a new one made for them now. A wish for a kind of game or tool counts ("I want a space game", "a pixel art game").
-OTHER = anything else: to find, open, play, buy, download or read about one that already exists, a question, a list, text, a picture, a video, or work on a site. Also OTHER: a site or app whose job needs the internet or other people's content (watch movies, convert files, shop, chat).
+BUILD = they want a new one made for them now. A wish for a kind of game or tool counts ("I want a space game", "a pixel art game"), and so does asking for something to be drawn or modeled ("draw a cat", "a house in 3D").
+OTHER = anything else: to find, open, play, buy, download or read about one that already exists, a question, a list, text, a photo, a video, or work on a site. Also OTHER: a site or app whose job needs the internet or other people's content (watch movies, convert files, shop, chat).
 Also OTHER: something to be made inside the page they have open, when that page is an editor, a document or a design tool.
 Reply with one word, BUILD or OTHER.
 ${where ? `Page open now: ${JSON.stringify(where.slice(0, 100))}\n` : ''}They said: ${JSON.stringify(msg.slice(0, 400))} ->`;
@@ -140,6 +156,19 @@ export function closePage(page: string): string {
   return cut.end ? `${page.slice(0, cut.end)}\n</body></html>` : page;
 }
 
+/**
+ * Mudança numa página pronta em que a IA parou antes do fim: as partes que ela não chegou a reescrever voltam da
+ * página anterior (o pedido manda manter o resto como está). Sem isso o jogo perdia os inimigos e o final.
+ */
+export function keepMissingParts(before: string, answer: string): string {
+  if (/<\/html>\s*$/i.test(answer)) return answer;   // terminou: se tirou alguma parte, foi porque quis
+  const now = cutStages(answer), old = cutStages(before);
+  const has = new Set(now.parts.map(p => p.name));
+  if (!now.end || has.has('') || old.parts.some(p => !p.name)) return answer;
+  const back = old.parts.filter(p => !has.has(p.name)).map(p => `<script data-part="${p.name}">${p.code}</script>`);
+  return back.length ? `${answer.slice(0, now.end)}\n\n${back.join('\n\n')}\n</body></html>` : answer;
+}
+
 /** Endereço das criações dentro do Bah (main/creations.ts): bah-app://<id>/ */
 export const CREATION_SCHEME = 'bah-app';
 export const CREATION_ID = /^[a-z0-9][a-z0-9-]{5,40}$/;
@@ -161,6 +190,8 @@ export function asksToChange(msg: string): boolean {
   if (/\b(?:playlists?|e-?mails?|whats?app|gmail|telegram)\b/i.test(msg)) return false;   // outra tarefa do navegador
   // "Ficou muito bom" não é pedido; "gostei, mas deixa mais rápido" é.
   if (/^\s*(?:(?:ah|uau|nossa|wow|caramba)[\s,!]+)*(?:ficou|est[aá]|t[aá]|que|muito|adorei|gostei|amei|uau|nossa|wow|perfeito|perfect|excelente|great|good|love|boa|massa|genial|incr[ií]vel|amazing|me gusta|me encanta)(?![\p{L}])[\s\S]{0,40}$/iu.test(msg) && !/(?:^|[^\p{L}])(?:mas|but|pero|s[oó] que|agora|now|ahora|muito (?:r[aá]pid|lent|dif[ií]cil|f[aá]cil|alt|baix|grand|pequen|escur|clar)|falt)/iu.test(msg)) return false;
+  // "Quando a raposa anda, o chão some. Conserta." começa como pergunta, mas pede uma mudança.
+  if (/^\s*(?:quando|cuando|when|onde|donde|where|o que|what|como|how)(?![\p{L}])[\s\S]*[.,;:!]\s*(?:(?:ent[aã]o|por favor|please|e|and|y|d[aá] (?:pra|para))\s+)*(?:consert|arrum|corrig|corrij|ajust|mud[ae]|troc|deix|coloc|p[oõ]e|bot[ae]|tir[ae]|fa[zç]|fix|make|change|add|remove|repair|arregl|cambi|pon|quit|haz)/iu.test(msg)) return true;
   return !/^\s*(?:abr[aei]|abrir|open|pesquis|search|busc|procur|toc[aeo]|play\b|baix|download|v[aá] (?:para|pra)|go to|resum|summar|traduz|translat|obrigad|thank|valeu|gracias|ok\b|legal|top\b|show\b|nice|cool|oi\b|ol[aá]\b|hi\b|hello|hola|como|how|por ?qu|why|o que|what|qual|quem|who|quando|when|onde|where|salv|sav|feche?|close)/i.test(msg);
 }
 
@@ -187,8 +218,90 @@ export function asksToOpenCreation(msg: string): boolean {
 export function changeRequest(code: string, wish: string): string {
   return `This is the current document:\n\n${code}\n\n${wish}\n\nKeep everything else as it is. Return the whole document again, following the same rules.`;
 }
+/** Conserto pequeno não refaz o jogo: a IA devolve só as partes que mudam, e o Bah troca essas na página. '' = a página não
+ *  tem partes com nome próprio (criação de outra versão, ou colada), e aí vai pelo caminho da página inteira. */
+export function partsRequest(code: string, wish: string): string {
+  const names = cutStages(code).parts.map(p => p.name);
+  if (!names.length || names.some(n => !n) || new Set(names).size < names.length) return '';
+  return `This is the current document:\n\n${code}\n\n${wish}\n\nThis time do NOT return the whole document. Find what has to change and answer ONLY with the changes, in these two forms:
+
+1. To change something that is already there (script, style or HTML), one block for each place:
+<swap>
+<old>
+the lines as they are now, copied exactly, only as many as needed for that place to be the only one like it in the document
+</old>
+<new>
+the lines that take their place
+</new>
+</swap>
+
+2. For something new, or when most of a part changes, the complete part: <script data-part="Name">...</script>. The parts now are: ${names.join(', ')}. The same name replaces that part (complete, never shortened); a new name is added at the end.
+
+Everything you do not mention stays exactly as it is.`;
+}
+
+const topNames = (js: string): string[] => [...js.matchAll(/^(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)].map(m => m[1]);
+const allParts = (page: string): string => cutStages(page).parts.map(p => p.code).join('\n');
+
+/** Onde está o trecho, se for um só. Primeiro igualzinho; se não achar, sem ligar para o recuo das linhas. */
+function findLines(page: string, old: string): [number, number] | null {
+  if (!old.trim()) return null;
+  const i = page.indexOf(old);
+  if (i >= 0) return page.indexOf(old, i + 1) < 0 ? [i, i + old.length] : null;
+  const want = old.trim().split(/\r?\n/).map(l => l.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const hits = [...page.matchAll(new RegExp(want.join('[ \\t]*\\r?\\n[ \\t]*'), 'g'))];
+  return hits.length === 1 ? [hits[0].index, hits[0].index + hits[0][0].length] : null;
+}
+
+/** Põe na página as partes que vieram. null = não dá para confiar (nada veio, ou veio parte resumida): pede-se a página inteira. */
+export function applyParts(before: string, answer: string): string | null {
+  const said = answer.slice(answer.lastIndexOf('</think>') + 1);
+  if (/<!doctype html|<html[\s>]/i.test(said)) return null;
+  const whole = said.replace(/<swap>[\s\S]*?<\/swap>/gi, '');
+  const css = /<style[^>]*>([\s\S]*?)<\/style\s*>/i.exec(whole.replace(/<script[\s\S]*?<\/script\s*>/gi, ''));
+  const came = [...whole.matchAll(/<script([^>]*)>([\s\S]*?)<\/script\s*>/gi)]
+    .map(m => ({ name: /data-part\s*=\s*["']([^"']{1,40})/i.exec(m[1])?.[1].trim() ?? '', code: m[2] }));
+  const swaps = [...said.matchAll(/<swap>\s*<old>\r?\n?([\s\S]*?)\r?\n?[ \t]*<\/old>\s*<new>\r?\n?([\s\S]*?)\r?\n?[ \t]*<\/new>/gi)];
+  if ((!came.length && !css && !swaps.length) || came.some(p => !p.name)) return null;
+  let page = before;
+  for (const [, old, now] of swaps) {
+    const at = findLines(page, old);
+    if (!at) return null;   // o trecho não existe, ou há mais de um igual
+    page = page.slice(0, at[0]) + now + page.slice(at[1]);
+  }
+  if (css) {
+    if ((page.match(/<style[\s>]/gi) || []).length !== 1) return null;
+    page = page.replace(/(<style[^>]*>)[\s\S]*?(<\/style\s*>)/i, (_m, a, b) => a + css[1] + b);
+  }
+  for (const part of came) {
+    let done = false;
+    page = page.replace(/(<script([^>]*)>)([\s\S]*?)(<\/script\s*>)/gi, (all, open, attrs, _old, close) => {
+      const name = /data-part\s*=\s*["']([^"']{1,40})/i.exec(attrs)?.[1].trim();
+      if (done || name?.toLowerCase() !== part.name.toLowerCase()) return all;
+      done = true;
+      return open + part.code + close;
+    });
+    if (!done) { const { end } = cutStages(page); page = `${page.slice(0, end)}\n\n<script data-part="${part.name}">${part.code}</script>${page.slice(end)}`; }
+  }
+  // Uma função que sumiu mas ainda é usada: a parte veio cortada.
+  const js = allParts(page), has = new Set(topNames(js));
+  for (const n of topNames(allParts(before))) if (!has.has(n) && new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(js)) return null;
+  return page;
+}
+
 /** A pessoa pediu algo no meio da construção: a IA segue do ponto em que estava, já com o pedido. */
 export function continueRequest(request: string, done: string, wish: string): string {
   return `Request: ${request}\n\nYou were writing this document and had finished up to here:\n\n${done}\n\nWhile watching it being built, the person asked: ${wish}\n\nTake that into account and finish the document. Go on from this exact point: answer ONLY with the remaining <script data-part="..."> blocks and then </body></html>. Do not repeat blocks that are already there. If the change touches something already written, make it in the first new block (set values again, replace a function, add to the lists). Only if that is impossible, answer with the whole document again from <!DOCTYPE html>.`;
 }
+/** A IA parou sozinha antes do </html> (acontece com qualquer uma em página grande): o que falta é pedido a ela, senão o
+ *  jogo abre com um botão "começar" que ninguém escreveu. */
+export const isFinished = (code: string): boolean => /<\/html>/i.test(code);
+export const finishRequest = (request: string, done: string): string => `Request: ${request}
+
+You were writing this document and stopped before the end. This is what is written so far:
+
+${done}
+
+Finish it. First write what the page already uses but nobody wrote yet (buttons with no action, functions that are called but do not exist), then whatever is still needed for it to work from beginning to end. Answer ONLY with the remaining <script data-part="..."> blocks and then </body></html>. Do not repeat blocks that are already there. If nothing is missing, answer only </body></html>.`;
+
 export const fixWish = (errors: string[]) => `Running it in the browser gave these errors:\n${errors.map(e => `- ${e}`).join('\n')}\nFind the cause and fix it.`;

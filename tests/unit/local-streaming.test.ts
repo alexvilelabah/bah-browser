@@ -56,7 +56,7 @@ test('temperature: cloud stays at 0, local thinking models get none', () => {
   assert.ok(/if \(!\(this\.isLocal && this\.isReasoningModel\(model\)\)\) body\.temperature = 0;/.test(compat),
     'local thinking models must not be pinned to temperature 0');
   const ollama = src.slice(src.indexOf('private async callOllama('));
-  assert.ok(/\.\.\.\(isReasoning \? \{\} : \{ temperature: 0 \}\)/.test(ollama), 'ollama: same rule');
+  assert.ok(/\.\.\.\(isReasoning \|\| this\.maker \? \{\} : \{ temperature: 0 \}\)/.test(ollama), 'ollama: same rule');
   // cloud providers are locked elsewhere (golden bodies) — this only guards the shared path.
   assert.ok(/deepseek/.test(src.toLowerCase()));
 });

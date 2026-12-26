@@ -2634,6 +2634,7 @@ body {
 .mk-bar:hover .mk-grip,.mk-dragging .mk-grip{ background:var(--accent); opacity:1; }
 .mk-phase{ font-weight:700; color:var(--text-primary); white-space:nowrap; }
 .mk-bar.working .mk-phase{ color:var(--accent-hover); }
+.mk-tokens{ white-space:nowrap; font-variant-numeric:tabular-nums; }
 .mk-parts{ flex:1; min-width:0; display:flex; gap:6px; overflow:hidden; }
 .mk-part{ flex:none; padding:1px 8px; border-radius:var(--radius-pill); color:var(--text-secondary); background:rgba(255,255,255,.05); white-space:nowrap; }
 .mk-part.done{ color:#8fd3a8; background:rgba(16,185,129,.12); animation:msgIn .25s ease; }

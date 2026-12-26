@@ -1,14 +1,14 @@
 // "Faz um jogo": conduz a criação de uma página numa aba do Bah, com a IA que estiver conectada.
 // A IA escreve em partes; cada parte pronta entra na página que já está aberta, sem recarregar. No fim o
 // Bah experimenta a página, devolve os erros para a IA consertar e deixa a criação aberta.
-import { changeRequest, closePage, continueRequest, creationIdOf, creationUrl, cutStages, fixWish, liveText, pageFromAnswer, partInProgress, withTitle, type Cut } from '../shared/maker';
+import { applyParts, changeRequest, drawIdea, IDEAS, closePage, continueRequest, creationIdOf, creationUrl, cutStages, finishRequest, fixWish, isFinished, keepMissingParts, liveText, pageFromAnswer, partInProgress, partsRequest, withTitle, type Cut } from '../shared/maker';
 
 export type MakerPhase = 'planning' | 'writing' | 'testing' | 'fixing' | 'ready' | 'stopped' | 'failed';
 export interface MakerJob {
   id: string; tabId: string; keep: boolean;
   phase: MakerPhase; working: boolean;
   parts: string[]; current: string;    // as partes prontas e a que está sendo escrita
-  raw: string;                         // tudo o que a IA escreveu nesta rodada (planejamento e código)
+  raw: string; used: number; since: number; /* letras das rodadas anteriores deste pedido, e quando esta começou a escrever */                         // tudo o que a IA escreveu nesta rodada (planejamento e código)
   prefix: string;                      // o que já estava pronto quando esta rodada começou (a pessoa pediu algo no meio)
   code: string;                        // a página como está guardada
   round: number;                       // muda a cada rodada: o painel recomeça o código do zero
@@ -27,6 +27,7 @@ export interface MakerDeps {
   say: (job: MakerJob, key: 'ready' | 'changed' | 'stopped' | 'noPage' | 'errors' | 'failed', detail?: string) => void;
 }
 
+const FINISH_ROUNDS = 2;   // pedidos do resto, quando a IA para antes do fim
 const FIX_ROUNDS = 2;
 const wait = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 const api = () => (window as any).electronAPI;
@@ -65,7 +66,7 @@ export class Maker {
   }
 
   private fresh(id: string, tabId: string, keep: boolean, request: string): Live {
-    return { id, tabId, keep, request, asked: [], wish: '', reset: false, atLeast: 0, phase: 'planning', working: false, parts: [], current: '', raw: '', prefix: '', code: '', round: 0, streamId: '', stopped: false, next: [], head: '', shown: 0, painted: 0, painting: false, born: Date.now() };
+    return { id, tabId, keep, request, asked: [], wish: '', reset: false, atLeast: 0, phase: 'planning', working: false, parts: [], current: '', raw: '', used: 0, since: 0, prefix: '', code: '', round: 0, streamId: '', stopped: false, next: [], head: '', shown: 0, painted: 0, painting: false, born: Date.now() };
   }
 
   /** Alguma criação em andamento? (a voz descansa enquanto isso) */
@@ -122,13 +123,13 @@ export class Maker {
 
   private async run(job: Live, request: string, fresh: boolean): Promise<void> {
     const { say } = this.deps();
-    Object.assign(job, { working: true, request, asked: [], wish: '' });
+    Object.assign(job, { working: true, request, asked: [], wish: '', raw: '', used: 0 });
     try {
       let page = await this.compose(job, fresh);
       if (job.wish) { job.next.push(job.wish); job.wish = ''; }   // o pedido chegou quando a página já tinha acabado
       let errors = await this.show(job, page);
       for (let i = 0; i < FIX_ROUNDS && errors.length && !job.stopped; i++) {
-        const fixed = await this.write(job, changeRequest(page, fixWish(errors)), 'fixing', false).catch(e => { if (job.stopped) throw e; return null; });
+        const fixed = await this.edit(job, fixWish(errors), 'fixing').catch(e => { if (job.stopped) throw e; return null; });
         if (!fixed) break;
         const left = await this.show(job, fixed);
         if (left.length > errors.length) { await this.show(job, page); break; }   // piorou: fica a anterior
@@ -156,11 +157,23 @@ export class Maker {
 
   /** Escreve a página. Se a pessoa pede algo no meio, para e segue do mesmo ponto com o pedido junto. */
   private async compose(job: Live, fresh: boolean): Promise<string> {
-    const change = () => changeRequest(job.code, `The person asks for this change: ${[job.request, ...job.asked].join('\n')}`);
-    let message = fresh ? job.request : change();
+    const wanted = () => `The person asks for this change: ${[job.request, ...job.asked].join('\n')}`;
+    const idea = 1 + Math.floor(Math.random() * IDEAS);   // o mesmo número se a pessoa completar o pedido no começo
+    let message = drawIdea(job.request, idea);
     let goOn = false;
+    let half = '', more = 0;   // página que a IA largou no meio, e quantas vezes já pedi o resto
     for (;;) {
-      try { return await this.write(job, message, 'planning', fresh, goOn); } catch (e) {
+      try {
+        if (!fresh) return await this.edit(job, wanted(), 'planning');
+        const page = await this.write(job, message, half ? 'writing' : 'planning', true, goOn);
+        const { code } = liveText(job.prefix, job.raw);
+        const end = !isFinished(code) ? cutStages(code).end : 0;
+        if (!end || job.stopped || job.wish || more >= FINISH_ROUNDS || (half && page.length <= half.length)) return page;
+        more++; half = page; goOn = true;
+        job.prefix = `${code.slice(0, end)}\n`;
+        message = finishRequest([job.request, ...job.asked].join('\n'), job.prefix);
+      } catch (e) {
+        if (half && !job.wish && !job.stopped) return half;   // não deu para completar: fica o que já roda
         if (!job.wish || job.stopped) throw e;
         const wish = job.wish;
         job.wish = '';
@@ -173,20 +186,29 @@ export class Maker {
           job.asked.push(wish);
         } else {
           job.asked.push(wish);
-          message = fresh ? [job.request, ...job.asked].join('\n') : change();
+          message = drawIdea([job.request, ...job.asked].join('\n'), idea);
         }
       }
     }
+  }
+
+  /** Muda a página pronta: primeiro só as partes que mudam (rápido, e o resto não tem como estragar); se não deu, ela inteira. */
+  private async edit(job: Live, wish: string, phase: MakerPhase): Promise<string> {
+    const parts = partsRequest(job.code, wish);
+    if (parts) try { return await this.write(job, parts, phase, false); } catch (e: any) {
+      if (job.stopped || job.wish || e?.message !== 'NO_PAGE') throw e;
+    }
+    return this.write(job, changeRequest(job.code, wish), phase, false);
   }
 
   /** Uma rodada de escrita. live: mostra a página nascendo; senão a atual continua na tela até a nova ficar pronta. */
   private async write(job: Live, message: string, phase: MakerPhase, live: boolean, goOn = false): Promise<string> {
     if (job.stopped) throw new Error('STOPPED');
     const streamId = `mk_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-    Object.assign(job, { streamId, raw: '', current: '', phase }, goOn ? {} : { prefix: '', parts: [], head: '', shown: 0, painted: 0, reset: false });
+    Object.assign(job, { streamId, used: job.used + job.raw.length, since: 0, raw: '', current: '', phase }, goOn ? {} : { prefix: '', parts: [], head: '', shown: 0, painted: 0, reset: false });
     job.round++;
     this.changed();
-    const off = api()?.onChatDelta?.((d: { streamId: string; delta: string }) => { if (d.streamId === streamId) job.raw += d.delta; });
+    const off = api()?.onChatDelta?.((d: { streamId: string; delta: string }) => { if (d.streamId === streamId) { job.since ||= Date.now(); job.raw += d.delta; } });
     const timer = setInterval(() => this.tick(job, live), 350);
     try {
       const r = await api()?.aiMake?.(message, this.deps().useLocal(), streamId);
@@ -195,9 +217,11 @@ export class Maker {
       if (!r || r.error) throw new Error(r?.error || 'no answer');
       if (!job.raw) job.raw = r.text || '';
       this.tick(job, false);
+      const swapped = live ? null : applyParts(job.code, job.raw);
+      if (swapped) { job.parts = cutStages(swapped).parts.map((p, i) => p.name || String(i + 1)); job.current = ''; job.used += job.raw.length; job.raw = ''; return swapped; }
       const page = pageFromAnswer(liveText(job.prefix, job.raw).code || String(r.text || ''));
       if (!page) throw new Error('NO_PAGE');
-      return withTitle(closePage(page), job.request);
+      return withTitle(closePage(live ? page : keepMissingParts(job.code, page)), job.request);
     } finally {
       clearInterval(timer);
       try { off?.(); } catch {}
@@ -207,6 +231,11 @@ export class Maker {
   private tick(job: Live, live: boolean): void {
     const { code, whole } = liveText(job.prefix, job.raw);
     if (whole) Object.assign(job, { prefix: '', reset: true, atLeast: job.shown, shown: 0, head: '' });
+    if (!code && !live) {   // troca de partes: não vem página, só as partes que mudam
+      const current = partInProgress(job.raw.slice(job.raw.lastIndexOf('</think>') + 1));
+      if (current && current !== job.current) { job.current = current; if (job.phase === 'planning') job.phase = 'writing'; this.changed(); }
+      return;
+    }
     if (!code || (job.prefix && code.length === job.prefix.length)) return;
     const cut = cutStages(code);
     const parts = cut.parts.map((p, i) => p.name || String(i + 1));
