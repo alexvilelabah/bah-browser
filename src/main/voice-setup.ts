@@ -30,8 +30,8 @@ export function setupVoiceFiles(deps: { getMainWindow: () => Electron.BrowserWin
   // O motor é um programa nativo: sem versão pra este computador, a voz nem é oferecida.
   const engine = engineItem(process.platform, process.arch, host);
   const enginePath = engine ? path.join(deps.dir, engine.unpack!, ENGINE_FILE) : '';
-  // Só no Windows por enquanto: no Mac e no Linux ninguém testou, e são 1 GB de download.
-  const supported = () => process.platform === 'win32' && !!engine && fs.existsSync(vad);
+  // No Mac ainda não: ninguém testou, e são 1 GB de download.
+  const supported = () => process.platform !== 'darwin' && !!engine && fs.existsSync(vad);
   const roots = () => [...(saved.dirs || []), deps.dir];
   const found = () => findVoice(roots(), saved.kind);
   const files = (): EngineFiles | null => {
