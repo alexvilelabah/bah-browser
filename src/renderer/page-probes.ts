@@ -122,3 +122,15 @@ export function findTextTarget(text: string, nth: number | null): TextTarget | n
   if (hit.s >= NEG_SCORE) return { negated: true, text: hit.l.slice(0, 80) };
   return { x: hit.x, y: hit.y, text: label(hit.target).slice(0, 80), tag: hit.target.tagName };
 }
+
+/** Página pronta que tem mesmo poucos botões. Na dúvida (esqueleto cinza, rodinha, pouco texto num site feito por script) responde não. */
+export function isPlainPage(): Promise<boolean> {
+  const shown = (e: Element) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const busy = () => document.readyState !== 'complete'
+    || Array.from(document.querySelectorAll('[aria-busy="true"],progress,[role="progressbar"],[class*="skeleton" i],[class*="spinner" i],[class*="loading" i],[class*="shimmer" i]')).some(shown);
+  const text = (document.body?.innerText || '').trim().length;
+  if (busy() || !text || (text < 200 && document.querySelector('script[src],script[type="module"]'))) return Promise.resolve(false);
+  const size = () => document.getElementsByTagName('*').length;
+  const before = size();
+  return new Promise(done => setTimeout(() => done(!busy() && size() === before && (document.body?.innerText || '').trim().length === text), 400));
+}

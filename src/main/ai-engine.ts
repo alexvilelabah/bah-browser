@@ -21,6 +21,7 @@ import { MAKER_PROMPT } from '../shared/maker';
 import { chooseDeepSeekModel, isModelMissingError, DEEPSEEK_FLASH_IDS } from './deepseek-models';
 import { clampWindow, outputBudget as _outputBudget, ollamaAutoNumCtx, ollamaThink, recoverOutputBudget, fitOutputToWindow } from './local-providers';
 import { readSseStream, readOllamaNdjson, createLiveMeter, type LiveMetrics } from './stream-readers';
+import { dropOldPages, PAGE_MARK } from '../shared/chat-memory';
 
 /** Ollama auto num_ctx: the floor it asks for, and the answer room it sizes the window for. */
 const OLLAMA_NUM_CTX_FLOOR = 16384;
@@ -722,7 +723,7 @@ export class AIEngine {
     const contextNote = rawContext
       ? `\n\n${rawContext.slice(0, 24000)}`
       : pageContext
-        ? `\n\n[Current page context]\n${pageContext.slice(0, 8000)}`
+        ? `${PAGE_MARK}${pageContext.slice(0, 8000)}`
         : '';
 
     // Stateless: usado pela Pesquisa Rápida (síntese de snippets), classificador de
@@ -737,7 +738,7 @@ export class AIEngine {
     // Conversa DAQUELA aba (chaveada por tabId). O turno do usuário vai numa CÓPIA pra
     // chamada e só entra no histórico DEPOIS do sucesso — uma falha do provedor não pode
     // deixar um 'user' órfão (dois 'user' seguidos quebram provedores estritos/Anthropic).
-    const history = this.conversationHistories.get(tabId) ?? [];
+    const history = dropOldPages(this.conversationHistories.get(tabId) ?? [], pageContext && !rawContext ? pageContext.slice(0, 8000) : '');
     // Chat vision: attach the page screenshot when mode+gate allow, and state it plainly
     // so the model neither refuses to look nor invents what it "sees".
     const vision = await this.resolveVision(image);

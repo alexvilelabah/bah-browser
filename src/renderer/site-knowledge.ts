@@ -156,15 +156,12 @@ export function findShortcutForCommand(command: string): SiteShortcut | undefine
   }));
 }
 
-export function buildKnownSitesBlock(observation?: ObservedState): string {
+/** O que muda de passo a passo: o que o Bah já aprendeu do site atual. */
+export function buildLearnedSiteBlock(observation?: ObservedState): string {
   const learned = loadLearnedProfiles();
   const currentHost = safeHost(observation?.url);
   const currentProfile = currentHost ? learned[currentHost] : undefined;
-  const shortcuts = SITE_SHORTCUTS
-    .map(site => `- ${site.id}: ${site.url}${site.searchUrl ? ` | search: ${site.searchUrl}` : ''}`)
-    .join('\n');
-
-  const learnedBlock = currentProfile
+  return currentProfile
     ? [
         `LEARNED CURRENT SITE (${currentProfile.host}, visits=${currentProfile.visits}):`,
         currentProfile.landmarks.searchFields.length
@@ -187,7 +184,13 @@ export function buildKnownSitesBlock(observation?: ObservedState): string {
         }),
       ].join('\n')
     : 'LEARNED CURRENT SITE: (no saved profile yet)';
+}
 
+/** Igual em todos os passos e em todas as tarefas. */
+export function buildSiteRulesBlock(): string {
+  const shortcuts = SITE_SHORTCUTS
+    .map(site => `- ${site.id}: ${site.url}${site.searchUrl ? ` | search: ${site.searchUrl}` : ''}`)
+    .join('\n');
   return [
     'KNOWN SITE SHORTCUTS:',
     shortcuts,
@@ -200,9 +203,11 @@ export function buildKnownSitesBlock(observation?: ObservedState): string {
     '- For social login tasks with Gmail/Google, first try visible buttons/text like "Continuar com Google", "Entrar com Google", "Sign in with Google", "Continue with Google", or "Gmail" before changing sites.',
     '- Google login may open a popup/new tab. If it does, follow the new active tab and continue the login there.',
     '- For Gmail compose/send-email tasks, prefer Gmail known fields: To/Para/Destinatarios, Subject/Assunto, and message body/body textbox. Use direct Gmail compose helpers when available instead of visually hunting every field.',
-    '',
-    learnedBlock,
   ].join('\n');
+}
+
+export function buildKnownSitesBlock(observation?: ObservedState): string {
+  return [buildSiteRulesBlock(), '', buildLearnedSiteBlock(observation)].join('\n');
 }
 
 export function getInitialShortcutAction(command: string): { action: { type: 'navigate'; url: string }; reason: string } | null {

@@ -12,7 +12,8 @@ import { musicOrder, musicRequest, songTitle } from '../shared/music-request';
 import { heardNameFrom, heardNamePrompt } from '../shared/heard-name';
 import { asksMyName, firstNameFrom } from '../shared/spoken-text';
 import { closeOthersIds, closeRightIds, nextActiveAfterClose } from '../shared/tab-strip';
-import { chooseInList, findTextTarget, inPage } from './page-probes';
+import { chooseInList, findTextTarget, inPage, isPlainPage } from './page-probes';
+import { RepeatGuard } from './repeat-guard';
 import { asksForScreen, dropOpener, firstSearch, onlyWantsAnswer, searchQueryOf } from '../shared/voice-intent';
 import { SPOKEN_CHAT_NOTE, SPOKEN_REPLY_NOTE, SpeechStream, clearLangName, saidInNote } from '../shared/spoken-text';
 import { ABOUT_BAH, asksWhatItDoes } from '../shared/about-bah';
@@ -82,6 +83,8 @@ import {
 } from '../shared/vision';
 import {
   buildKnownSitesBlock,
+  buildLearnedSiteBlock,
+  buildSiteRulesBlock,
   detectQuickAction,
   knownSiteUrl,
   directSite,
@@ -2285,6 +2288,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               setAgentMaxSteps(n);
               try { localStorage.setItem('agentMaxSteps', String(n)); } catch {}
             }}
+            onClearChat={(tabId) => { recentRunsRef.current.delete(tabId); window.electronAPI?.clearChatHistory?.(tabId); }}
             onInterject={interjectToAgent}
             takeUnreadInterjections={takeUnreadInterjections}
             agentTimeLimitMin={agentTimeLimitMin}
@@ -2472,7 +2476,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               let activeActionId = '';   // in-flight request, so the deadline can cancel it
               const onDeadline = () => { try { window.electronAPI?.actionCancel?.(activeActionId); } catch {} };
               deadline.signal.addEventListener('abort', onDeadline, { once: true });
-              const recentActionHashes: string[] = [];
+              const repeatGuard = new RepeatGuard();
               // browser-use style: track element identities to mark what's NEW after each action
               const elementKey = (e: { tag?: string; text?: string; aria?: string; backendNodeId?: number }): string =>
                 e.backendNodeId != null ? `b:${e.backendNodeId}` : `t:${e.tag}|${(e.text || e.aria || '').slice(0, 40)}`;
@@ -2519,6 +2523,8 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               // at compositor level, independent of the page's JS thread).
               const isHungObservation = (o: ObservedState) =>
                 o.interactive_elements.length === 0 && !o.text_sample;
+              // Poucos botões porque a página é simples, e não porque ainda está montando: não há o que esperar.
+              const looksPlain = async (wv: Electron.WebviewTag) => !wv.isLoading() && await withTimeout(wv.executeJavaScript(inPage(isPlainPage), false).catch(() => false), 1500, false) === true;
               const finishRun = (
                 status: 'success' | 'failed' | 'cancelled' | 'max_steps',
                 rawReason?: string,
@@ -2935,6 +2941,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     let initTries = 0;
                     const maxInitTries = commandLooksLikeGoogleLogin ? 1 : 2;
                     while (initTries < maxInitTries && observation.interactive_elements.length < 8 && observation.url !== simplePage) {
+                      if (await looksPlain(wv)) { simplePage = observation.url; break; }
                       await new Promise(r => setTimeout(r, commandLooksLikeGoogleLogin ? 1000 : 2000));
                       observation = await observeFast(wv, observeTimeoutMs);
                       if (isHungObservation(observation)) break;
@@ -3135,8 +3142,11 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   { let dlgWcId: number | undefined; try { dlgWcId = (wv as any).getWebContentsId?.(); } catch {}
                     agentDialogsTab(dlgWcId); }
                   history += drainDialogLog();
+                  // O servidor local guarda o que já leu, até a primeira letra diferente. Então o que não muda vem antes,
+                  // o histórico (que só cresce) depois, e a página atual por último: a cada passo a IA lê só a novidade.
+                  const readsOnce = store.localSettings.enabled;
                   const observedPayload = [
-                    buildKnownSitesBlock(observation),
+                    readsOnce ? buildLearnedSiteBlock(observation) : buildKnownSitesBlock(observation),
                     '',
                     planBlock,
                     '',
@@ -3156,7 +3166,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     // text is all the model has. The local context budget trims if needed.
                     ocrText ? `\nOCR TEXT (extracted locally from screenshot):\n${ocrText}` : '',
                     '',
-                    `RECENT HISTORY:\n${history.slice(-2500)}`,
+                    readsOnce ? 'RECENT HISTORY: the STEP lines above, after the GOAL.' : `RECENT HISTORY:\n${history.slice(-2500)}`,
                   ].filter(s => s !== '').join('\n');
                   // Anti-loop: track time on same URL
                   if (observation.url === lastSeenUrl) stepsOnSameUrl++;
@@ -3166,8 +3176,9 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   // Quem está preenchendo campos (editor, formulário longo) trabalha na mesma página de propósito:
                   // "abandone esta página" e "entregue o que tiver" são para pesquisa travada.
                   const editing = step - lastFillStep <= 8;
-                  const stuckOnUrl = stepsOnSameUrl >= 5 && !editing;
+                  const stuckOnUrl = stepsOnSameUrl >= 5 && !editing && !repeatGuard.progressing;
                   const prompt = [
+                    readsOnce ? `${buildSiteRulesBlock()}\n` : '',
                     history, '',
                     opts?.spoken ? SPOKEN_REPLY_NOTE + saidInNote(command)
                       : replyLangName(command) !== uiLangName() ? `The user wrote in ${replyLangName(command)}: write everything you tell them in ${replyLangName(command)}.` : '',
@@ -3426,11 +3437,11 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     || action.type === 'extract_text' || action.type === 'extract_images' || action.type === 'search_images' || action.type === 'harvest_images' || action.type === 'generate_image' || action.type === 'find_file'
                     || action.type === 'ask_ai' || action.type === 'read_aloud' || action.type === 'wait'
                     || action.type === 'done' || action.type === 'report';
-                  const priorRepeats = recentActionHashes.slice(-3).filter(h => h === actionHash).length;
-                  recentActionHashes.push(actionHash);
-                  if (recentActionHashes.length > 6) recentActionHashes.shift();
-                  if (!internalForDedupe && priorRepeats >= 2) {
-                    history += `\nLOOP DETECTED: You proposed "${actionHash}" ${priorRepeats + 1} times without progress. Do NOT repeat it — pick a different element, scroll, or change strategy entirely.`;
+                  const clickedLabel = action.type === 'click_text' ? action.text
+                    : action.type === 'click_ref' ? (() => { const e = observation.interactive_elements.find(x => x.id === action.ref); return `${e?.text || ''} ${e?.aria || ''}`; })() : null;
+                  const stuckRepeats = repeatGuard.check(actionHash, `${observation.url}|${observation.text_sample}`, clickedLabel);
+                  if (!internalForDedupe && stuckRepeats) {
+                    history += `\nLOOP DETECTED: You proposed "${actionHash}" ${stuckRepeats} times without progress. Do NOT repeat it — pick a different element, scroll, or change strategy entirely.`;
                     onProgress({ kind: 'status', message: `Loop detected: ${actionHash} repeated. Changing strategy.` });
                     noEffectCount = Math.max(noEffectCount, 2); // forces cloud 'pro' on next call
                     // Disjuntor: avisar não bastou por MAX_LOOP_STRIKES vezes → encerra em vez
@@ -4820,13 +4831,17 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     screenshotAfter = screenshot;
                     afterObservation = observation;
                   } else {
-                    await waitForWebviewSettled(wv, observation.url);
+                    // Campo de texto no meio de um lote: escrever nele não troca a página. Lista (select, combobox) fica
+                    // de fora, porque a escolha pode encher o campo seguinte; e o último do lote espera como sempre.
+                    const filled = action.type === 'fill_ref' ? observation.interactive_elements.find(e => e.id === action.ref) : undefined;
+                    const midForm = !!filled && actionQueue.length > 0 && /^(textbox|input|textarea)$/i.test(filled.role || filled.tag || '') && !wv.isLoading();
+                    if (!midForm) await waitForWebviewSettled(wv, observation.url);
                     throwIfCancelled();
                     // Short adaptive debounce. waitForWebviewSettled already waited for
                     // did-stop-loading/navigate; we only add a small buffer for lazy content
                     // after a real navigation. The SPA-skeleton loop below re-waits if needed.
                     const urlChanged = wv.getURL() !== observation.url;
-                    await new Promise(r => setTimeout(r, urlChanged ? 1200 : 400));
+                    await new Promise(r => setTimeout(r, urlChanged ? 1200 : midForm ? 120 : 400));
                     screenshotAfter = await withTimeout(captureScreenshot(), 8000, undefined as any);
                     afterObservation = await observeFast(wv, observeTimeoutMs);
                     rememberObservedSite(afterObservation);
@@ -4834,7 +4849,10 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     const beforeCount = observation.interactive_elements.length;
                     const afterCount = afterObservation.interactive_elements.length;
                     let extraTries = 0;
-                    while (extraTries < 2 && !isHungObservation(afterObservation) && ((afterCount < 8 && afterObservation.url !== simplePage) || (beforeCount > 20 && afterCount < beforeCount * 0.4))) {
+                    const fewControls = (afterCount < 8 && afterObservation.url !== simplePage) || (beforeCount > 20 && afterCount < beforeCount * 0.4);
+                    const plain = fewControls && !isHungObservation(afterObservation) && await looksPlain(wv);
+                    if (plain && afterCount < 8 && afterCount > 0) simplePage = afterObservation.url;
+                    while (!plain && extraTries < 2 && !isHungObservation(afterObservation) && ((afterCount < 8 && afterObservation.url !== simplePage) || (beforeCount > 20 && afterCount < beforeCount * 0.4))) {
                       await new Promise(r => setTimeout(r, 2000));
                       afterObservation = await observeFast(wv, observeTimeoutMs);
                       rememberObservedSite(afterObservation);
@@ -5443,7 +5461,7 @@ async function summarizeForTrashDestroyer(
     // lançava ReferenceError, caía no catch e devolvia sempre o fallback (resumo sem IA).
     let localEnabled = false;
     try { localEnabled = !!JSON.parse(localStorage.getItem('localSettings') || '{}').enabled; } catch {}
-    const res = await raceTimeout(window.electronAPI?.aiChat(prompt, '', undefined, localEnabled) ?? Promise.resolve(undefined), 14000, undefined);
+    const res = await raceTimeout(window.electronAPI?.aiChat(prompt, '', true, localEnabled) ?? Promise.resolve(undefined), 14000, undefined);
     const raw = res?.response?.trim();
     if (!raw || res?.error) return fallback;
     const bullets = raw
