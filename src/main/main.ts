@@ -66,6 +66,11 @@ import { parseHostsList, SAFE_BROWSING_MIN_HOSTS } from '../shared/safe-browsing
 import { normalizeSearchSetting, buildSearchUrl, buildSuggestUrl, parseSuggestResponse, engineName, selectionLabel, type SearchEngineSetting } from '../shared/search-engines';
 // Idioma que os SITES recebem (Accept-Language, navigator.languages, --lang) — FONTE ÚNICA.
 import { LANG_SWITCH, NAV_LANGUAGES, ACCEPT_LANGUAGE } from './site-locale';
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
+
+// O Node desiste de cada endereço em 250 ms. Com a internet ocupada (um download grande) ou longe do servidor, abrir a
+// conexão leva mais que isso e toda chamada de IA morria em "fetch failed" (medido: 28 de 28 falhas; com 3 s, nenhuma).
+setDefaultAutoSelectFamilyAttemptTimeout(3000);
 
 // ── i18n do processo principal: menus nativos (clique-direito, Alt) e diálogos
 // seguem o idioma do SO, como o Chrome. Base pt/es/en; cai pro inglês. ──
