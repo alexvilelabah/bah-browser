@@ -24,10 +24,10 @@ It no longer needs FUSE 2. If an AppImage closes right away on Ubuntu 24.04 or n
 - The AI agent: opening sites, typing, clicking, answering questions
 - YouTube playback, and playing a song from the chat
 - Downloading videos (MP4) and music (MP3)
+- **Voice conversation** in English, Portuguese and Spanish: talk to the AI, interrupt it, give it orders. It runs on your computer, on the CPU. Click the sound wave button next to Send; the first time it downloads the voice (about 1 GB, or 0.8 GB for the light one)
 
 ### Not available on Linux yet
 
-- **Voice conversation** is Windows only.
 - **Read aloud** needs a system voice (`speech-dispatcher` plus a voice such as `espeak-ng`).
 - **Automatic updates** are Windows only. Download the new version to update.
 
