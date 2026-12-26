@@ -34,7 +34,7 @@ export async function micNode(ctx: AudioContext, onChunk: (c: Float32Array) => v
 }
 
 /** Volume percebido de um trecho, 0 a 1 (escala em decibéis, como o ouvido). */
-function loudness(a: Float32Array): number {
+export function loudness(a: Float32Array): number {
   let sum = 0;
   for (let i = 0; i < a.length; i++) sum += a[i] * a[i];
   const db = 10 * Math.log10(sum / (a.length || 1) + 1e-9);

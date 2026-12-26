@@ -11,6 +11,7 @@ import { detectQuickAction, getInitialShortcutAction, commandHasExplicitUrl, ope
 import { speak, stopSpeaking } from '../tts';
 import { VoiceChat, type VoiceMood } from '../voice-chat';
 import { Dictation } from '../dictation';
+import DictationBar from './DictationBar';
 import VoiceOrb from './VoiceOrb';
 import VoiceStage from './VoiceStage';
 import VoiceInvite, { type VoiceSetup } from './VoiceInvite';
@@ -295,6 +296,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = Math.min(el.scrollHeight, 160) + 'px';
+    if (dictationRef.current) el.scrollTop = el.scrollHeight;   // ditando: a palavra nova fica à vista
   }, [input]);
   const [loading, setLoading] = useState(false);       // agent task running
   const [chatLoading, setChatLoading] = useState(false);
@@ -306,6 +308,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   // ── Voz: microfone → transcrição LOCAL (dictation.ts; sem nuvem/chave) ──
   const [voiceState, setVoiceState] = useState<'idle' | 'listening' | 'transcribing'>('idle');
   const dictationRef = useRef<Dictation | null>(null);
+  const typedRef = useRef('');   // o que já estava escrito antes de ditar
   // Ler resposta da IA em voz alta (TTS grátis/offline). Guarda o id da mensagem que
   // está falando agora → o botão dela vira ⏹ e as outras continuam 🔊.
   const [speakingId, setSpeakingId] = useState<number | null>(null);
@@ -1016,28 +1019,33 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     const m = String(err?.message || err);
     push({ kind: 'error', text: m === 'NO_AUDIO' ? t('composer.noAudio') : m === 'TIMEOUT' ? t('composer.voiceTimeout') : `Voice: ${m}` });
   };
-  const toggleVoice = async () => {
-    if (loading || chatLoading || voiceState === 'transcribing') return;
-    const now = dictationRef.current;
-    if (voiceState === 'idle') {
-      if (now) return;   // o microfone ainda está abrindo
-      const d = dictationRef.current = new Dictation();
-      try { await d.start(); setVoiceState('listening'); }
-      catch (err) { dictationRef.current = null; voiceFailed(err); }
-      return;
-    }
+  const startDictation = async () => {
+    if (dictationRef.current) return;   // o microfone ainda está abrindo
+    const before = typedRef.current = input;
+    const d = dictationRef.current = new Dictation(said => setInput([before.trimEnd(), said].filter(Boolean).join(' ')));
+    try { await d.start(); setVoiceState('listening'); inputRef.current?.focus(); }
+    catch (err) { dictationRef.current = null; voiceFailed(err); }
+  };
+  const finishDictation = async () => {
+    const d = dictationRef.current;
+    if (!d || voiceState !== 'listening') return;
     setVoiceState('transcribing');
-    try {
-      const said = await now!.stop();
-      if (said) setInput(prev => (prev ? prev.trimEnd() + ' ' : '') + said);
-    } catch (err) { voiceFailed(err); }
+    try { await d.stop(); } catch (err) { if (dictationRef.current === d) voiceFailed(err); }
+    if (dictationRef.current !== d) return;   // cancelou enquanto terminava
     dictationRef.current = null;
+    setVoiceState('idle');
+    setTimeout(() => inputRef.current?.focus(), 0);   // Enter de novo já envia
+  };
+  const cancelDictation = () => {
+    dictationRef.current?.cancel();
+    dictationRef.current = null;
+    setInput(typedRef.current);
     setVoiceState('idle');
   };
 
   // Solta o microfone ao desmontar. Também para qualquer leitura em voz alta.
   useEffect(() => () => {
-    dictationRef.current?.close();
+    dictationRef.current?.cancel();
     try { stopSpeaking(); } catch {}
   }, []);
 
@@ -1888,11 +1896,19 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
           rows={1}
           value={input}
           onChange={e => setInput(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSubmit(); } }}
-          placeholder={attachedDoc ? t('composer.phFile') : imageMode ? t('composer.phImage') : (loading && onInterject) ? t('composer.phInterject') : ph}
+          onKeyDown={e => {
+            if (voiceState !== 'idle') {
+              if (e.key === 'Enter') { e.preventDefault(); void finishDictation(); }
+              else if (e.key === 'Escape') { e.preventDefault(); cancelDictation(); }
+            } else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSubmit(); }
+          }}
+          readOnly={voiceState !== 'idle'}
+          placeholder={voiceState !== 'idle' ? t('composer.voiceTalk') : attachedDoc ? t('composer.phFile') : imageMode ? t('composer.phImage') : (loading && onInterject) ? t('composer.phInterject') : ph}
           disabled={chatLoading || (loading && !onInterject)}
         />
-        <div className="composer-bar">
+        {voiceState !== 'idle' && dictationRef.current
+          ? <DictationBar dictation={dictationRef.current} busy={voiceState === 'transcribing'} onDone={() => void finishDictation()} onCancel={cancelDictation} />
+          : <div className="composer-bar">
           <div className="composer-plus-wrap" ref={plusWrapRef}>
             <button
               type="button"
@@ -2003,12 +2019,12 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
           <span className="composer-spacer" />
           <button
             type="button"
-            className={`composer-mic${voiceState === 'listening' ? ' listening' : voiceState === 'transcribing' ? ' busy' : ''}`}
-            onClick={toggleVoice}
-            disabled={loading || chatLoading}
-            title={voiceState === 'listening' ? t('composer.listening') : voiceState === 'transcribing' ? t('composer.voicePrep') : t('composer.voice')}
+            className="composer-mic"
+            data-testid="dictate"
+            onClick={() => void startDictation()}
+            disabled={loading || chatLoading || voiceMood !== 'off'}
+            title={t('composer.voice')}
             aria-label={t('composer.voice')}
-            aria-pressed={voiceState === 'listening'}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
           </button>
@@ -2047,7 +2063,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
             </button>
           )}
-        </div>
+        </div>}
       </div>
     </div>
   );
