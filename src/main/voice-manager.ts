@@ -24,6 +24,7 @@ export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserW
   let seq = 0;
   let audible = false;
   let poll: ReturnType<typeof setInterval> | null = null;
+  let idle: ReturnType<typeof setTimeout> | undefined;
   const waiting = new Map<number, (v: any) => void>();
   const hushed = new Set<WebContents>();   // abas que NÓS calamos pra pessoa falar
 
@@ -51,6 +52,7 @@ export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserW
     event({ kind: 'tab-sound', on: now });
   }
   function stop() {
+    clearTimeout(idle);
     if (poll) { clearInterval(poll); poll = null; }
     unhush();
     audible = false;
@@ -76,6 +78,11 @@ export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserW
         else if (m.t === 'speech') {
           if (m.ms) console.log(`[Voice] sentence ready in ${m.ms}ms`);
           waiting.get(m.id)?.(m.error ? { ok: false, error: m.error } : { ok: true, samples: m.samples, sampleRate: m.sampleRate });
+          waiting.delete(m.id);
+        }
+        else if (m.t === 'written') {
+          if (!m.error) console.log(`[Voice] wrote ${m.seconds.toFixed(1)}s of speech in ${m.ms}ms`);
+          waiting.get(m.id)?.(m.error ? { ok: false, error: m.error } : { ok: true, text: m.text });
           waiting.delete(m.id);
         }
         else if (m.t === 'error') { console.log('[Voice] error:', m.error); reject(new Error(m.error)); event({ kind: 'error', error: m.error }); }
@@ -111,6 +118,22 @@ export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserW
     child.postMessage({ t: 'audio', samples });
   });
   ipcMain.on('voice:reset', (e) => { if (fromUi(e)) child?.postMessage({ t: 'reset' }); });
+  // Botão do microfone. O motor ocupa ~1 GB de memória: fica pronto por 5 minutos depois do último ditado, para
+  // o próximo sair na hora, e então sai. Numa conversa por voz (poll ligado), quem desliga é ela.
+  async function ready(): Promise<boolean> {
+    const files = deps.files();
+    if (!files) return false;
+    clearTimeout(idle);
+    idle = setTimeout(() => { if (!poll) stop(); }, 5 * 60_000);
+    try { await start(files); return true; } catch { if (!poll) stop(); return false; }
+  }
+  ipcMain.handle('voice:warm', async (e) => fromUi(e) && ready());
+  ipcMain.handle('voice:write', async (e, samples: Float32Array) => {
+    if (!fromUi(e) || !(samples instanceof Float32Array) || samples.length > 16000 * 60) return { ok: false };
+    if (!await ready() || !child) return { ok: false, error: 'off' };
+    const id = ++seq;
+    return new Promise(resolve => { waiting.set(id, resolve); child!.postMessage({ t: 'write', id, samples }); });
+  });
   // "Deixa eu falar": cala as abas que estão tocando; devolve o som quando a vez da pessoa acaba.
   ipcMain.on('voice:hush', (e, on: boolean) => {
     if (!fromUi(e)) return;

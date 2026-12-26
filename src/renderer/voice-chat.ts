@@ -24,6 +24,15 @@ const WORKLET = `registerProcessor('bah-mic', class extends AudioWorkletProcesso
   }
 });`;
 
+/** O microfone em blocos de 100 ms. */
+export async function micNode(ctx: AudioContext, onChunk: (c: Float32Array) => void): Promise<AudioWorkletNode> {
+  const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
+  try { await ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+  const node = new AudioWorkletNode(ctx, 'bah-mic', { numberOfOutputs: 0 });
+  node.port.onmessage = (e) => onChunk(e.data);
+  return node;
+}
+
 /** Volume percebido de um trecho, 0 a 1 (escala em decibéis, como o ouvido). */
 function loudness(a: Float32Array): number {
   let sum = 0;
@@ -107,11 +116,8 @@ export class VoiceChat {
       if (!r?.ok) throw new Error(r?.error || 'voice unavailable');
       this.name = firstNameFrom(r.account);
       const ctx = this.ctx = new AudioContext({ sampleRate: 16000 });
-      const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
-      try { await ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+      const node = await micNode(ctx, c => { this.micLevel = loudness(c); this.fromMic(c); });
       if (off()) return;
-      const node = new AudioWorkletNode(ctx, 'bah-mic', { numberOfOutputs: 0 });
-      node.port.onmessage = (e) => { this.micLevel = loudness(e.data); this.fromMic(e.data); };
       const mic = ctx.createMediaStreamSource(stream);
       mic.connect(node);
       mic.connect(this.micView = viewer(ctx, 1024));

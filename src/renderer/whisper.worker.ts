@@ -14,14 +14,14 @@ type ASR = (audio: Float32Array, opts?: any) => Promise<{ text: string } | Array
 // ambos viam null e criavam DUAS sessões ONNX (2× memória + erro de criação de sessão).
 let transcriberPromise: Promise<ASR> | null = null;
 
-function getTranscriber(onProgress?: (p: unknown) => void): Promise<ASR> {
+function getTranscriber(): Promise<ASR> {
   if (!transcriberPromise) {
     // fp32 GLOBAL e device 'wasm' (CPU). As variantes quantizadas (q4/q8/int8/uint8) batem numa
     // REGRESSÃO do ONNX Runtime 1.25 que quebra a criação de sessão no WASM com
     // "TransposeDQWeightsForMatMulNBits Missing required scale" (onnxruntime#28306, transformers.js#1707).
     // fp32 é a única que carrega no CPU. Maior no disco, mas é o que funciona aqui.
     transcriberPromise = (pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny', {
-      dtype: 'fp32', device: 'wasm', progress_callback: onProgress,
+      dtype: 'fp32', device: 'wasm',
     } as any) as Promise<unknown>).then(p => p as ASR);
     // Falhou (rede caiu no download)? Zera o cache pra próxima tentativa recomeçar —
     // sem isto uma Promise rejeitada envenenaria o mic pra sempre.
@@ -30,21 +30,26 @@ function getTranscriber(onProgress?: (p: unknown) => void): Promise<ASR> {
   return transcriberPromise;
 }
 
-self.onmessage = async (e: MessageEvent) => {
-  const { type, audio, language } = (e.data || {}) as { type: string; audio?: Float32Array; language?: string };
+// Um de cada vez: o ditado longo manda um trecho enquanto o anterior (ou o aquecimento) ainda roda.
+let turn: Promise<void> = Promise.resolve();
+self.onmessage = (e: MessageEvent) => { turn = turn.then(() => work(e)); };
+
+async function work(e: MessageEvent) {
+  const { type, id, audio, language } = (e.data || {}) as { type: string; id?: number; audio?: Float32Array; language?: string };
   try {
     if (type === 'load') {
-      await getTranscriber((p) => self.postMessage({ type: 'progress', progress: p }));
+      const t = await getTranscriber();
+      await t(new Float32Array(16000));   // aquece: a 1ª transcrição é 3x mais lenta
       self.postMessage({ type: 'ready' });
       return;
     }
     if (type === 'transcribe' && audio) {
-      const t = await getTranscriber((p) => self.postMessage({ type: 'progress', progress: p }));
+      const t = await getTranscriber();
       const out = await t(audio, { language: language || undefined, task: 'transcribe', chunk_length_s: 30 });
       const text = (Array.isArray(out) ? out.map((o) => o.text).join(' ') : out?.text) || '';
-      self.postMessage({ type: 'result', text: text.trim() });
+      self.postMessage({ type: 'result', id, text: text.trim() });
     }
   } catch (err) {
-    self.postMessage({ type: 'error', error: String((err as Error)?.message || err) });
+    self.postMessage({ type: 'error', id, error: String((err as Error)?.message || err) });
   }
-};
+}

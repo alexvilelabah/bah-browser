@@ -10,6 +10,7 @@ import { resolveVisionMode, type VisionMode } from '../../shared/vision';
 import { detectQuickAction, getInitialShortcutAction, commandHasExplicitUrl, opensKnownSite, pointsAtOpenScreen, vagueRequestKind } from '../site-knowledge';
 import { speak, stopSpeaking } from '../tts';
 import { VoiceChat, type VoiceMood } from '../voice-chat';
+import { Dictation } from '../dictation';
 import VoiceOrb from './VoiceOrb';
 import VoiceStage from './VoiceStage';
 import VoiceInvite, { type VoiceSetup } from './VoiceInvite';
@@ -302,16 +303,9 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   // a caixa desmarca sozinha. Default OFF, NÃO persiste (reabrir nunca volta no modo imagem).
   const [imageMode, setImageMode] = useState(false);
   const [attachedDoc, setAttachedDoc] = useState<{ name: string; text: string } | null>(null);
-  // ── Voz: microfone → transcrição LOCAL (Whisper via Transformers.js; sem nuvem/chave) ──
+  // ── Voz: microfone → transcrição LOCAL (dictation.ts; sem nuvem/chave) ──
   const [voiceState, setVoiceState] = useState<'idle' | 'listening' | 'transcribing'>('idle');
-  const voiceWorkerRef = useRef<Worker | null>(null);
-  // Watchdog da voz: se o worker travar (rede caiu no download do modelo, ONNX preso),
-  // o mic NÃO fica preso em "transcrevendo" — mata o worker e volta pro idle.
-  const voiceWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearVoiceWatchdog = () => { if (voiceWatchdogRef.current) { clearTimeout(voiceWatchdogRef.current); voiceWatchdogRef.current = null; } };
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const dictationRef = useRef<Dictation | null>(null);
   // Ler resposta da IA em voz alta (TTS grátis/offline). Guarda o id da mensagem que
   // está falando agora → o botão dela vira ⏹ e as outras continuam 🔊.
   const [speakingId, setSpeakingId] = useState<number | null>(null);
@@ -1018,114 +1012,32 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   const settingsDirty = JSON.stringify(settings) !== JSON.stringify(aiSettings)
     || JSON.stringify(localCfg) !== JSON.stringify(localSettings);
 
-  // Idioma da UI → nome que o Whisper entende (auto se vazio).
-  const whisperLang = (): string | undefined => ({ pt: 'portuguese', en: 'english', es: 'spanish' } as Record<string, string>)[getLang()];
-
-  const ensureVoiceWorker = (): Worker => {
-    if (!voiceWorkerRef.current) {
-      const w = new Worker(new URL('../whisper.worker.ts', import.meta.url), { type: 'module' });
-      w.onmessage = (e: MessageEvent) => {
-        const d = e.data || {};
-        if (d.type === 'result') {
-          clearVoiceWatchdog();
-          const txt = String(d.text || '').trim();
-          if (txt) setInput(prev => (prev ? prev.trimEnd() + ' ' : '') + txt);
-          setVoiceState('idle');
-        } else if (d.type === 'error') {
-          clearVoiceWatchdog();
-          setVoiceState('idle');
-          push({ kind: 'error', text: `Voice: ${d.error}` });
-        }
-      };
-      w.postMessage({ type: 'load' });   // começa a baixar/carregar o modelo já (em paralelo com a fala)
-      voiceWorkerRef.current = w;
-    }
-    return voiceWorkerRef.current;
+  const voiceFailed = (err: any) => {
+    const m = String(err?.message || err);
+    push({ kind: 'error', text: m === 'NO_AUDIO' ? t('composer.noAudio') : m === 'TIMEOUT' ? t('composer.voiceTimeout') : `Voice: ${m}` });
   };
-
-  // blob (webm/opus) gravado → Float32 mono 16kHz (formato que o Whisper espera).
-  const blobToPcm16k = async (blob: Blob): Promise<Float32Array> => {
-    const buf = await blob.arrayBuffer();
-    const AC = (window.AudioContext || (window as any).webkitAudioContext) as typeof AudioContext;
-    const ac = new AC();
-    let decoded: AudioBuffer;
-    try { decoded = await ac.decodeAudioData(buf); }
-    finally { try { await ac.close(); } catch {} }   // fecha SEMPRE — senão vaza AudioContext e a voz trava após ~6 falhas
-    const offline = new OfflineAudioContext(1, Math.max(1, Math.ceil(decoded.duration * 16000)), 16000);
-    const src = offline.createBufferSource();
-    src.buffer = decoded;
-    src.connect(offline.destination);
-    src.start(0);
-    const rendered = await offline.startRendering();
-    const data = rendered.getChannelData(0).slice();
-    // Mic fraco/Bluetooth (perfil "Hands-Free") grava BAIXO → o Whisper "alucina" frases em áudio
-    // quieto. Normaliza o volume (pico → ~0.97). Se vier quase mudo, sinaliza pra AVISAR em vez de
-    // inventar texto.
-    let peak = 0;
-    for (let i = 0; i < data.length; i++) { const a = data[i] < 0 ? -data[i] : data[i]; if (a > peak) peak = a; }
-    if (peak < 0.01) throw new Error('NO_AUDIO');
-    if (peak < 0.97) { const g = 0.97 / peak; for (let i = 0; i < data.length; i++) data[i] *= g; }
-    return data;
-  };
-
-  const startListening = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
-      audioChunksRef.current = [];
-      const rec = new MediaRecorder(stream);
-      rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) audioChunksRef.current.push(ev.data); };
-      rec.onstop = async () => {
-        mediaStreamRef.current?.getTracks().forEach(tr => tr.stop());
-        mediaStreamRef.current = null;
-        const blob = new Blob(audioChunksRef.current, { type: rec.mimeType || 'audio/webm' });
-        if (!blob.size) { setVoiceState('idle'); return; }
-        try {
-          setVoiceState('transcribing');
-          const pcm = await blobToPcm16k(blob);
-          ensureVoiceWorker().postMessage({ type: 'transcribe', audio: pcm, language: whisperLang() }, [pcm.buffer]);
-          // 120s cobre o 1º uso (download do modelo) numa rede lenta; depois disso, trava = reset.
-          clearVoiceWatchdog();
-          voiceWatchdogRef.current = setTimeout(() => {
-            voiceWatchdogRef.current = null;
-            try { voiceWorkerRef.current?.terminate(); } catch {}
-            voiceWorkerRef.current = null;   // próximo clique no mic recria o worker do zero
-            setVoiceState('idle');
-            push({ kind: 'error', text: t('composer.voiceTimeout') });
-          }, 120000);
-        } catch (err: any) {
-          setVoiceState('idle');
-          const m = String(err?.message || err);
-          push({ kind: 'error', text: m === 'NO_AUDIO' ? t('composer.noAudio') : `Voice: ${m}` });
-        }
-      };
-      mediaRecorderRef.current = rec;
-      ensureVoiceWorker();   // já vai carregando o modelo em paralelo (1ª vez baixa ~50MB)
-      rec.start();
-      setVoiceState('listening');
-    } catch (err: any) {
-      setVoiceState('idle');
-      try { mediaStreamRef.current?.getTracks().forEach(tr => tr.stop()); } catch {}   // se o MediaRecorder falhar após o getUserMedia, solta o mic (senão o ícone fica preso)
-      mediaStreamRef.current = null;
-      push({ kind: 'error', text: `Voice: ${String(err?.message || err)}` });
-    }
-  };
-
-  const stopListening = () => {
-    try { mediaRecorderRef.current?.stop(); } catch {}
-    mediaRecorderRef.current = null;
-  };
-
-  const toggleVoice = () => {
+  const toggleVoice = async () => {
     if (loading || chatLoading || voiceState === 'transcribing') return;
-    if (voiceState === 'listening') stopListening();
-    else startListening();
+    const now = dictationRef.current;
+    if (voiceState === 'idle') {
+      if (now) return;   // o microfone ainda está abrindo
+      const d = dictationRef.current = new Dictation();
+      try { await d.start(); setVoiceState('listening'); }
+      catch (err) { dictationRef.current = null; voiceFailed(err); }
+      return;
+    }
+    setVoiceState('transcribing');
+    try {
+      const said = await now!.stop();
+      if (said) setInput(prev => (prev ? prev.trimEnd() + ' ' : '') + said);
+    } catch (err) { voiceFailed(err); }
+    dictationRef.current = null;
+    setVoiceState('idle');
   };
 
-  // Limpa o worker e solta o microfone ao desmontar. Também para qualquer leitura em voz alta.
+  // Solta o microfone ao desmontar. Também para qualquer leitura em voz alta.
   useEffect(() => () => {
-    try { voiceWorkerRef.current?.terminate(); } catch {}
-    try { mediaStreamRef.current?.getTracks().forEach(tr => tr.stop()); } catch {}
+    dictationRef.current?.close();
     try { stopSpeaking(); } catch {}
   }, []);
 

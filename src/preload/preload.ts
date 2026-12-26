@@ -49,6 +49,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   voiceStart: () => ipcRenderer.invoke('voice:start'),
   voiceStop: () => ipcRenderer.invoke('voice:stop'),
   voiceAudio: (samples: Float32Array) => ipcRenderer.send('voice:audio', samples),
+  // Botão do microfone: aquece o motor e transforma um trecho gravado em texto.
+  voiceWarm: () => ipcRenderer.invoke('voice:warm'),
+  voiceWrite: (samples: Float32Array) => ipcRenderer.invoke('voice:write', samples),
   voiceReset: () => ipcRenderer.send('voice:reset'),
   accountName: () => ipcRenderer.invoke('voice:account'),
   voiceHush: (on: boolean) => ipcRenderer.send('voice:hush', on === true),
