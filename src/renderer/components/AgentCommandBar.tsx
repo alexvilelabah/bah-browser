@@ -1,3 +1,4 @@
+import { keepRunning } from '../keep-running';
 import { asksToMakeHere } from '../../shared/page-edit';
 import { chatParts } from '../../shared/chat-text';
 import { asksWhatItDoes } from '../../shared/about-bah';
@@ -296,6 +297,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   }, [input]);
   const [loading, setLoading] = useState(false);       // agent task running
   const [chatLoading, setChatLoading] = useState(false);
+  useEffect(() => { keepRunning('chat', loading || chatLoading); return () => keepRunning('chat', false); }, [loading, chatLoading]);
   // Caixinha "modo imagem" (one-shot): marcada, a PRÓXIMA mensagem vira geração de imagem e
   // a caixa desmarca sozinha. Default OFF, NÃO persiste (reabrir nunca volta no modo imagem).
   const [imageMode, setImageMode] = useState(false);

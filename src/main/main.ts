@@ -353,6 +353,18 @@ let ytSkipAdsOn = true;
 // Cron-Agent (monitores em background) + bandeja do sistema.
 let monitorManager: MonitorManager | null = null;
 let tray: Tray | null = null;
+// Com a janela minimizada ou coberta, o Chromium junta as esperas da página de 1 em 1 segundo (medido: 2 s viram 10 s),
+// e a tarefa da IA, feita de muitas esperas curtas, anda cinco vezes mais devagar. O freio só sai ENQUANTO a IA
+// trabalha, na tela do Bah e nas abas; parado, volta tudo ao normal e o Bah não gasta à toa.
+let working = false;
+const tabContents = new Set<Electron.WebContents>();
+const letRun = (wc: Electron.WebContents, on: boolean) => { try { if (!wc.isDestroyed()) wc.setBackgroundThrottling(!on); } catch {} };
+function setWorking(on: boolean): void {
+  if (on === working) return;
+  working = on;
+  if (mainWindow) letRun(mainWindow.webContents, on);
+  for (const wc of tabContents) { if (wc.isDestroyed()) tabContents.delete(wc); else letRun(wc, on); }
+}
 let minimizeToTray = false;   // fechar a janela manda pra bandeja em vez de sair (opção do usuário)
 let isQuitting = false;       // "Sair" de verdade (bandeja / before-quit) libera o fechamento
 let windowCreatedOnce = false;   // a janela do boot já nasceu (antes disso, link de fora só espera na fila)
@@ -1220,6 +1232,8 @@ function createWindow(): void {
   // Attach context menu + popup-as-new-tab handler + UA override to webviews when they're created
   mainWindow.webContents.on('did-attach-webview', (_e, wc) => {
     wc.setUserAgent(CHROME_UA);
+    tabContents.add(wc);
+    if (working) letRun(wc, true);
     // Aba anônima (sessão só na memória, shared/incognito.ts): tudo igual, menos o que deixaria
     // rastro — o ícone não entra no cache dos favoritos e o que ela abre nasce anônimo também.
     const incognito = isIncognitoWc(wc);
@@ -1538,6 +1552,8 @@ function setupIPC(): void {
 
   // Window controls
   ipcMain.handle('window:minimize', () => mainWindow?.minimize());
+  // A IA está trabalhando: janela escondida não pode frear a tarefa (ver setWorking).
+  ipcMain.on('window:working', (e, on: unknown) => { if (e.sender === mainWindow?.webContents) setWorking(on === true); });
   ipcMain.handle('window:maximize', () => {
     if (mainWindow?.isMaximized()) {
       mainWindow.unmaximize();

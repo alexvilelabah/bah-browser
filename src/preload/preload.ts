@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   arch: process.arch,
   // Window controls
   minimize: () => ipcRenderer.invoke('window:minimize'),
+  setWorking: (on: boolean) => ipcRenderer.send('window:working', on),
   maximize: () => ipcRenderer.invoke('window:maximize'),
   close: () => ipcRenderer.invoke('window:close'),
   // Continuar de onde parou: antes de fechar a janela, o main pede pra tela gravar as abas e

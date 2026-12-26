@@ -43,6 +43,7 @@ import SearchEngineMenu from './components/SearchEngineMenu';
 import StartupMenu from './components/StartupMenu';
 import DefaultBrowserMenu from './components/DefaultBrowserMenu';
 import { Maker, waitingPage, type MakerDeps } from './maker-jobs';
+import { keepRunning } from './keep-running';
 import MakerPanel, { MAKER_BAR } from './components/MakerPanel';
 import { onlyThisProduct } from '../shared/price-match';
 import { addressIn, homeIfNamed, newTabRequest, videoTabOrder, type TabRequest } from '../shared/tab-request';
@@ -137,6 +138,7 @@ declare global {
     electronAPI?: {
     gpuInfo?: () => Promise<any>;
       minimize: () => void;
+      setWorking?: (on: boolean) => void;
       maximize: () => void;
       close: () => void;
       setAIProvider: (provider: string, apiKey: string, baseUrl?: string, model?: string) => Promise<any>;
@@ -1242,6 +1244,7 @@ export default function App() {
   };
   const [maker] = useState(() => new Maker(() => makerDepsRef.current!));
   useSyncExternalStore(maker.subscribe, maker.snapshot);
+  useEffect(() => maker.subscribe(() => keepRunning('maker', maker.busy())), [maker]);
   useEffect(() => { maker.tabsAlive(new Set(store.tabs.map(x => x.id))); }, [maker, store.tabs]);
   const makerJob = maker.get(creationIdOf(store.activeTab?.url));
   const makerSplit = makerJob && !makerView[makerJob.id]?.closed ? (makerView[makerJob.id]?.split ?? 55) : null;
