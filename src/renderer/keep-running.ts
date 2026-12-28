@@ -7,3 +7,6 @@ export function keepRunning(who: string, on: boolean): void {
   if (on) busy.add(who); else busy.delete(who);
   if (busy.size > 0 !== before) window.electronAPI?.setWorking?.(!before);
 }
+
+/** A IA está trabalhando agora, em qualquer coisa? */
+export const isRunning = (): boolean => busy.size > 0;

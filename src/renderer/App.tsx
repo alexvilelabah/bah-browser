@@ -43,7 +43,7 @@ import SearchEngineMenu from './components/SearchEngineMenu';
 import StartupMenu from './components/StartupMenu';
 import DefaultBrowserMenu from './components/DefaultBrowserMenu';
 import { Maker, waitingPage, type MakerDeps } from './maker-jobs';
-import { keepRunning } from './keep-running';
+import { isRunning, keepRunning } from './keep-running';
 import MakerPanel, { MAKER_BAR } from './components/MakerPanel';
 import { onlyThisProduct } from '../shared/price-match';
 import { addressIn, homeIfNamed, newTabRequest, videoTabOrder, type TabRequest } from '../shared/tab-request';
@@ -53,6 +53,7 @@ import BookmarksBar from './components/BookmarksBar';
 import SiteIcon from './components/SiteIcon';
 import IncognitoIcon from './components/IncognitoIcon';
 import IncognitoPage from './components/IncognitoPage';
+import { TAB_IN_USE } from '../shared/tab-in-use';
 import { canDiscard, isIncognitoBlank, mayRecord, opensIncognito } from '../shared/incognito';
 import { incognitoReady, setAiIncognitoProbe } from './incognito';
 import {
@@ -824,19 +825,32 @@ export default function App() {
     if (!memSaverOn) return;
     let idleMs = 30 * 60 * 1000;
     try { const o = Number(localStorage.getItem('memSaverIdleMs')); if (o > 0) idleMs = o; } catch {}   // override p/ testes internos
-    const iv = setInterval(() => {
-      const now = Date.now();
-      for (const tb of sweepTabsRef.current) {
+    let asking = false, off = false;
+    const idle = (id: string) => {
+      const tb = sweepTabsRef.current.find(x => x.id === id);
+      return !!tb && !tb.discarded && id !== sweepActiveIdRef.current && Date.now() - (tb.lastActiveAt || Date.now()) >= idleMs;
+    };
+    const iv = setInterval(async () => {
+      // Com a IA trabalhando nenhuma aba dorme: ela pode voltar a qualquer uma.
+      if (asking || isRunning()) return;
+      asking = true;
+      try { for (const tb of sweepTabsRef.current) {
         // Aba anônima nunca dorme (shared/incognito.ts → canDiscard).
-        if (tb.id === sweepActiveIdRef.current || tb.discarded || !canDiscard(tb)) continue;
-        if (now - (tb.lastActiveAt || now) < idleMs) continue;
+        if (!canDiscard(tb) || !idle(tb.id)) continue;
         const wv = webviewRefs.current.get(tb.id) as any;
         try { if (wv?.isCurrentlyAudible?.()) continue; } catch {}   // nunca dorme aba tocando som
+        // Texto pela metade ou chamada em andamento: fica. Página que não responde também fica.
+        const inUse = !wv ? false : await Promise.race([
+          Promise.resolve().then(() => wv.executeJavaScript(TAB_IN_USE)).catch(() => true),
+          new Promise(r => setTimeout(() => r(true), 3000)),
+        ]);
+        if (off || isRunning()) return;
+        if (inUse || !idle(tb.id)) continue;   // a pessoa pode ter voltado enquanto a página respondia
         // audible:false junto — a webview morre sem emitir o "parou de tocar" final.
         store.updateTab(tb.id, { discarded: true, audible: false, restored: false });
-      }
+      } } finally { asking = false; }
     }, 60000);
-    return () => clearInterval(iv);
+    return () => { off = true; clearInterval(iv); };
   }, [memSaverOn, store.updateTab]);
 
   // ── Favoritos (estilo Chrome) ──

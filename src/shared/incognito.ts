@@ -88,9 +88,9 @@ export function mayRecord(store: TraceStore, incognito: boolean | undefined): bo
   return !incognito || KEPT_FROM_INCOGNITO[store] === true;
 }
 
-/** Memory Saver: aba anônima nunca dorme (acordar recarrega a página e perde o que só ela tinha). */
-export function canDiscard(tab: PrivacyTab & { hidden?: boolean }): boolean {
-  return !tab.incognito && !tab.hidden;
+/** Memory Saver: aba anônima nunca dorme (acordar recarrega a página e perde o que só ela tinha), nem a fixada. */
+export function canDiscard(tab: PrivacyTab & { hidden?: boolean; pinned?: boolean }): boolean {
+  return !tab.incognito && !tab.hidden && !tab.pinned;
 }
 
 /** Aba anônima ainda na página de explicação (nada aberto nela ainda). */

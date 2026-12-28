@@ -63,6 +63,7 @@ test('Memory Saver: aba anônima (e a escondida da IA) nunca dorme', () => {
   assert.equal(canDiscard({ incognito: false }), true);
   assert.equal(canDiscard({ incognito: true }), false);
   assert.equal(canDiscard({ hidden: true }), false);
+  assert.equal(canDiscard({ pinned: true }), false);
 });
 
 test('página de explicação: só enquanto a aba anônima não abriu nada', () => {
