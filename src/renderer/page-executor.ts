@@ -1,4 +1,5 @@
 import { setPageControl } from '../shared/page-control';
+import { PAGE_TEXT } from '../shared/page-text';
 import { inPage, readClickSpots, readFieldNames, type BareField, type ClickSpot } from './page-probes';
 export type BrowserAction =
   | { type: 'plan'; steps: string[] }
@@ -67,6 +68,7 @@ export interface ObservedState {
   url: string;
   title: string;
   text_sample: string;
+  lines?: string[];      // todo o texto visível, em linhas (não vai pra IA; serve pra achar o que é novo)
   interactive_elements: InteractiveElement[];
   dismissed?: string;   // rótulo do aviso de cookie/consent que o porteiro fechou (se houve)
 }
@@ -266,8 +268,9 @@ export async function observePageViaAXTree(
             pruned.forEach((el, i) => { el.id = i; });
             const url = wv.getURL();
             const title = wv.getTitle();
-            const text_sample = await getTextSample(wv);
-            return { url, title, text_sample, interactive_elements: pruned, dismissed: dismissed || undefined };
+            const lines = await readPageLines(wv);
+            const text_sample = lines ? sampleOf(lines) : await getTextSample(wv);
+            return { url, title, text_sample, lines, interactive_elements: pruned, dismissed: dismissed || undefined };
           }
         }
       }
@@ -282,6 +285,8 @@ export async function observePageViaAXTree(
     fallback.interactive_elements = prunePayloadElements(fallback.interactive_elements);
     fallback.interactive_elements.forEach((el, i) => { el.id = i; });
   }
+  const lines = fallback ? await readPageLines(wv) : undefined;
+  if (fallback && lines) { fallback.lines = lines; fallback.text_sample = sampleOf(lines); }
   if (dismissed && fallback) fallback.dismissed = dismissed;
   return fallback;
 }
@@ -432,6 +437,13 @@ async function nameBareFields(wv: Electron.WebviewTag, elements: InteractiveElem
     e.options = f.options;
     if (!e.text && !e.placeholder) { e.text = f.name; e.value = f.value || undefined; }
   }
+}
+
+const sampleOf = (lines: string[]) => lines.join(' ').slice(0, 1200);
+
+/** Texto visível em linhas; undefined quando a página não responde (quem chama usa o jeito antigo ou desiste). */
+export async function readPageLines(wv: Electron.WebviewTag): Promise<string[] | undefined> {
+  try { const l = await wv.executeJavaScript(PAGE_TEXT); return Array.isArray(l) ? l : undefined; } catch { return undefined; }
 }
 
 async function getTextSample(wv: Electron.WebviewTag): Promise<string> {

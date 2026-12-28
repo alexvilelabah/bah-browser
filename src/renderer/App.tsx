@@ -12,6 +12,7 @@ import { musicOrder, musicRequest, songTitle } from '../shared/music-request';
 import { heardNameFrom, heardNamePrompt } from '../shared/heard-name';
 import { asksMyName, firstNameFrom } from '../shared/spoken-text';
 import { closeOthersIds, closeRightIds, nextActiveAfterClose } from '../shared/tab-strip';
+import { actionOutcome, controlsKey, newLines } from '../shared/page-text';
 import { chooseInList, findTextTarget, inPage, isPlainPage } from './page-probes';
 import { RepeatGuard } from './repeat-guard';
 import { asksForScreen, dropOpener, firstSearch, onlyWantsAnswer, searchQueryOf } from '../shared/voice-intent';
@@ -65,6 +66,7 @@ import {
   observePage,
   observePageViaAXTree,
   waitForSettle,
+  readPageLines,
 } from './page-executor';
 import {
   STICKY_VISION_REASONS,
@@ -4709,7 +4711,15 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                         }
                         if (uniq.length) md += '\\n\\nVALORES VISÍVEIS NA PÁGINA (na ordem em que aparecem): ' + uniq.join(' · ');
                       }
-                      return md.slice(0, ${max});
+                      // Aviso transparente ("enviado com sucesso!" pronto no código, ainda não mostrado): a IA lia como fato.
+                      var ghosts = [], all = document.body.querySelectorAll('*');
+                      for (var g=0; g<all.length && g<8000 && ghosts.length<5; g++){
+                        var gt = all[g].textContent; if (!gt || gt.length > 400) continue; gt = clean(gt);
+                        if (gt.length < 3 || gt.length > 200 || !(parseFloat(getComputedStyle(all[g]).opacity) <= 0.01) || !all[g].getClientRects().length) continue;
+                        if (md.indexOf(gt) >= 0 && ghosts.indexOf(gt) < 0) ghosts.push(gt);
+                      }
+                      var note = ghosts.length ? 'NOT SHOWN ON SCREEN (in the page code but invisible to the user right now, so it did NOT happen yet): "' + ghosts.join('" / "') + '"\\n\\n' : '';
+                      return note + md.slice(0, ${max});
                     })()`;
                     try {
                       // Hung pages (ad/video scripts holding the main thread) never resolve
@@ -4862,6 +4872,22 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     screenshotAfter = await withTimeout(captureScreenshot(), 8000, undefined as any);
                     afterObservation = await observeFast(wv, observeTimeoutMs);
                     rememberObservedSite(afterObservation);
+                    // Clique num botão e nada novo na página: a resposta pode estar vindo da internet. Olha de novo por até 3 s.
+                    const pressed = action.type === 'click_ref' || action.type === 'click_text' || (action.type === 'press' && /enter/i.test(action.key || ''));
+                    if (pressed && toolResult?.success !== false && !urlChanged && observation.lines && afterObservation.lines && !downloadEventsRef.current.length
+                      && !newLines(observation.lines, afterObservation.lines).length && controlsKey(observation.interactive_elements) === controlsKey(afterObservation.interactive_elements)) {
+                      for (const until = Date.now() + 3000; Date.now() < until;) {
+                        await new Promise(r => setTimeout(r, 250));
+                        throwIfCancelled();
+                        const now = await withTimeout(readPageLines(wv), 1500, undefined);
+                        if (!now) break;
+                        if (wv.getURL() !== observation.url || newLines(observation.lines, now).length) {
+                          afterObservation = await observeFast(wv, observeTimeoutMs);
+                          screenshotAfter = await withTimeout(captureScreenshot(), 8000, undefined as any);
+                          break;
+                        }
+                      }
+                    }
                     // Detect SPA loading skeleton: drastic drop in element count → wait more, re-observe
                     const beforeCount = observation.interactive_elements.length;
                     const afterCount = afterObservation.interactive_elements.length;
@@ -4922,10 +4948,12 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   // Carry the post-action observation into the next step (consumed there if the URL still matches).
                   carriedObservation = afterObservation;
                   lastActionSummary = formatAction(action).slice(0, 120);
-                  lastActionOutcome = (hadVisibleEffect
-                    ? `page changed: ${afterObservation.title || afterObservation.url}`
-                    : 'page did not change') + (afterObservation.text_sample
-                    ? ` | text: ${String(afterObservation.text_sample).slice(0, 90)}` : '');
+                  lastActionOutcome = pageNeutralAction ? 'it does not touch the page; see its RESULT in the history' : actionOutcome({
+                    newPage: afterObservation.url !== observation.url && (afterObservation.title || afterObservation.url),
+                    added: newLines(observation.lines || [], afterObservation.lines || []),
+                    controls: controlsKey(observation.interactive_elements) !== controlsKey(afterObservation.interactive_elements),
+                    moved: hadVisibleEffect,
+                  });
                   // Reuse is only safe when nothing moved: a stale frame makes the model aim at
                   // pixels that are no longer there.
                   if (stateKeyAfter === stateKeyBefore && shotForModel) {
