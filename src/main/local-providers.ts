@@ -344,6 +344,7 @@ export interface ContextBudget {
 }
 
 const OBS_MARKERS = {
+  page: 'PAGE CONTENT (',
   pageText: 'PAGE TEXT:',
   ocr: 'OCR TEXT',
   history: 'RECENT HISTORY:',
@@ -420,6 +421,8 @@ export function applyContextBudget(observedState: string, budget: ContextBudget)
   if (!observedState || estimateTokens(observedState) <= allowed) return { text: observedState, trimmed: false };
 
   let text = observedState;
+  text = trimPageContent(text, allowed);
+  if (estimateTokens(text) <= allowed) return { text: text + '\n[context trimmed: page shortened]', trimmed: true };
   // Trim PAGE TEXT block first (keep head + tail would lose refs; keep head).
   text = trimMarkedSection(text, OBS_MARKERS.pageText, [OBS_MARKERS.ocr, OBS_MARKERS.history], allowed);
   if (estimateTokens(text) <= allowed) return { text: text + '\n[context trimmed: page text shortened]', trimmed: true };
@@ -429,6 +432,22 @@ export function applyContextBudget(observedState: string, budget: ContextBudget)
   // Last resort: hard cut preserving head (elements) — still never fabricate.
   const approxChars = allowed * 4;
   return { text: text.slice(0, Math.max(0, approxChars)) + '\n[context trimmed: observation truncated]', trimmed: true };
+}
+
+/** Janela pequena: da página saem primeiro os textos soltos, do fim para o começo; títulos e controles ficam. */
+function trimPageContent(text: string, allowedTokens: number): string {
+  const start = text.indexOf(OBS_MARKERS.page);
+  if (start < 0) return text;
+  const ends = [OBS_MARKERS.ocr, OBS_MARKERS.history].map(m => text.indexOf(m, start)).filter(i => i >= 0);
+  const end = ends.length ? Math.min(...ends) : text.length;
+  const lines = text.slice(start, end).split('\n');
+  let over = estimateTokens(text) - allowedTokens;
+  for (let i = lines.length - 1; i > 0 && over > 0; i--) {
+    if (/^(## )?\*?\[\d+\]|^## |^---/.test(lines[i])) continue;
+    over -= estimateTokens(lines[i]) + 1;
+    lines.splice(i, 1);
+  }
+  return text.slice(0, start) + lines.join('\n') + (end < text.length ? '\n' : '') + text.slice(end);
 }
 
 function trimMarkedSection(text: string, startMarker: string, endMarkers: string[], allowedTokens: number): string {

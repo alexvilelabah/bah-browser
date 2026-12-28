@@ -48,6 +48,8 @@ import { setupPasswordManager } from './password-manager';
 import { isTaggedSecret } from './password-rules';
 import { makeDomainMatcher, siteOf } from './cookie-domain';
 import { setupFrames } from './frames';
+import { setupNetWatch } from './net-watch';
+import { parseKey } from '../shared/keys';
 import { setupHwMonitor } from './hw-monitor';
 import { setupTorrentManager } from './torrent-manager';
 import { setupVoiceManager } from './voice-manager';
@@ -2319,7 +2321,9 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
   // process). Without this, clicking Stop kept typing the whole string into the page.
   let typingAbort = false;
   ipcMain.handle('input:type-abort', () => { typingAbort = true; return { ok: true }; });
-  ipcMain.handle('input:type', async (_e, wcId: number, text: string) => {
+  // `atOnce`: o texto entra de uma vez e só a última letra é uma tecla. Letra por letra, uma busca com sugestões
+  // redesenhava a lista a cada uma e o clique caía numa opção que já não existia.
+  ipcMain.handle('input:type', async (_e, wcId: number, text: string, atOnce?: boolean) => {
     const wc = webContents.fromId(wcId);
     if (!wc) return { success: false, error: 'webContents not found' };
     passwordManager?.noteAgentInput(wcId);   // tecla da IA nunca vira "Salvar senha?"
@@ -2329,6 +2333,17 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
       // Humanized: variable cadence per key + occasional pause after space/punctuation.
       // Same text typed; only the rhythm changes (less "robotic"). Long text = faster rhythm.
       const s = String(text);
+      if (atOnce && [...s].length > 1 && !/[\r\n]/.test(s)) {
+        const chars = [...s], last = chars.pop()!;
+        const key = /^[a-z0-9]$/i.test(last);
+        await wc.insertText(chars.join(''));
+        if (key) wc.sendInputEvent({ type: 'keyDown', keyCode: last } as any);
+        wc.sendInputEvent({ type: 'char', keyCode: last } as any);
+        if (key) wc.sendInputEvent({ type: 'keyUp', keyCode: last } as any);
+        await sleepMs(30);
+        passwordManager?.noteAgentInput(wcId);
+        return { success: true, info: { typed: chars.length + 1 } };
+      }
       const longText = s.length > 60;
       let typed = 0;
       for (const ch of s) {
@@ -2357,10 +2372,13 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
     if (!wc) return { success: false, error: 'webContents not found' };
     passwordManager?.noteAgentInput(wcId);
     try {
+      const k = parseKey(key);
+      if (!k) return { success: false, error: `Unknown key "${key}". Use Enter, Tab, Escape, ArrowDown, ArrowUp, PageDown, Backspace, one letter, or a shortcut like Ctrl+A. To write text use "type".` };
+      const { keyCode, modifiers } = k;
       wc.focus();
-      wc.sendInputEvent({ type: 'keyDown', keyCode: key } as any);
-      wc.sendInputEvent({ type: 'char', keyCode: key } as any);
-      wc.sendInputEvent({ type: 'keyUp', keyCode: key } as any);
+      wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers } as any);
+      if (k.char) wc.sendInputEvent({ type: 'char', keyCode: k.char, modifiers } as any);
+      wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers } as any);
       return { success: true };
     } catch (e: any) {
       return { success: false, error: String(e?.message ?? e) };
@@ -3052,6 +3070,7 @@ ipcMain.handle('local:test-connection', async (_e, baseUrl?: string, authKey?: s
   });
   // Iframes pro agente: campos/botões de formulários embutidos (mesma origem e cross-origin).
   setupFrames(sharedEnsureDebugger);
+  setupNetWatch(sharedEnsureDebugger);
   // Senhas salvas (o gerenciador de senhas do Chrome, só neste computador): pergunta "Salvar senha?"
   // depois do login, preenche pela lista desenhada pelo Bah, ⋮ → Senhas. Cifradas pelo cofre do
   // sistema (safeStorage); a aba anônima só preenche. A IA não tem caminho nenhum até aqui.

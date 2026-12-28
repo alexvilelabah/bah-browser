@@ -1,7 +1,7 @@
 // O que a IA lê da página: só o texto que a pessoa enxerga (nada transparente ou escondido), janelas e avisos
 // primeiro, depois o conteúdo, e por último menus e rodapés. Devolve linhas, para saber o que apareceu após um clique.
 export const PAGE_TEXT = `(() => {
-  const groups = [[], [], []], ends = performance.now() + 120, rank = new Map(), shown = new Map(), block = new Map();
+  const groups = [[], [], []], rows = [], ends = performance.now() + 120, rank = new Map(), shown = new Map(), block = new Map();
   const SKIP = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|SELECT|OPTION|TITLE)$/;
   const rankOf = e => {
     if (e.closest('dialog[open],[role=dialog],[role=alertdialog],[role=alert],[aria-modal=true]')) return 0;
@@ -27,12 +27,16 @@ export const PAGE_TEXT = `(() => {
       const b = block.get(e);
       if (!rank.has(b)) rank.set(b, rankOf(b));
       const g = groups[rank.get(b)];
-      if (last === b && g.length) g[g.length - 1] += t; else g.push(t);
+      if (last === b && g.length) g[g.length - 1] += t; else { g.push(t); if (g === groups[1]) rows.push({ b, i: g.length - 1 }); }
       last = b; size += t.length;
     }
   };
   if (document.body) walk(document.body);
-  return groups.flat().map(s => s.trim()).filter(Boolean);
+  const lines = groups.flat().map(s => s.trim()).filter(Boolean);
+  // Página rolada: a primeira linha do conteúdo que está à vista.
+  let from = '';
+  if (rows.length && rows[0].b.getBoundingClientRect().bottom < 0) for (const r of rows) { const q = r.b.getBoundingClientRect(); if (q.bottom > 0 && q.height > 0) { from = groups[1][r.i].trim(); break; } }
+  return { lines, from };
 })()`;
 
 /** Linhas que existem agora e não existiam antes (repetidas contam: a segunda "Adicionado" também é nova). */
@@ -43,14 +47,31 @@ export function newLines(before: string[], after: string[]): string[] {
 }
 
 /** O estado dos controles numa frase só, para notar uma caixa marcada ou um botão que surgiu. */
-export function controlsKey(els: Array<{ role?: string; tag?: string; text?: string; aria?: string; value?: string; pressed?: boolean; checked?: boolean; options?: string[] }>): string {
-  return els.map(e => [e.role || e.tag, e.text, e.aria, e.value, e.pressed, e.checked, e.options?.join('/')].join('~')).join('|');
+export function controlsKey(els: Array<{ role?: string; tag?: string; text?: string; aria?: string; value?: string; filled?: boolean; pressed?: boolean; checked?: boolean; options?: string[] }>): string {
+  return els.map(e => [e.role || e.tag, e.text, e.aria, e.value, e.filled, e.pressed, e.checked, e.options?.join('/')].join('~')).join('|');
+}
+
+/** Avisos que não estão no texto que a IA recebeu: apareceram e sumiram, ou surgiram depois. */
+export function missedNotes(notes: string[], lines: string[] | undefined): string[] {
+  const all = (lines || []).join(' / ');
+  const loading = /^(loading|please wait|carregando|aguarde|cargando|espere)\b.{0,40}$/i;
+  return notes.filter(n => !loading.test(n) && n.split(' / ').some(part => !all.includes(part))).slice(0, 4);
+}
+
+/** Campos cujo texto mudou: a escolha numa lista de sugestões, um número que o site reformatou. */
+export function fieldChanges(before: Array<{ backendNodeId?: number; value?: string }>, after: Array<{ backendNodeId?: number; text?: string; aria?: string; placeholder?: string; value?: string }>): string[] {
+  const old = new Map(before.filter(e => e.backendNodeId != null).map(e => [e.backendNodeId, e.value]));
+  return after.filter(e => e.value && e.backendNodeId != null && old.has(e.backendNodeId) && old.get(e.backendNodeId) !== e.value)
+    .map(e => `"${(e.aria || e.text || e.placeholder || 'field').slice(0, 40)}" now has "${e.value}"`);
 }
 
 /** O que contar à IA sobre a última ação. "movedOnly": a imagem mudou, mas pode ser só animação ou foco. */
-export function actionOutcome(o: { newPage: string | false; added: string[]; controls: boolean; moved: boolean }): string {
+export function actionOutcome(o: { newPage: string | false; added: string[]; fields?: string[]; controls: boolean; moved: boolean; flashed?: string[] }): string {
+  if (o.flashed?.length) return `the page showed a message for a moment: "${o.flashed.join(' / ').slice(0, 300)}"${o.newPage ? `, then opened: ${o.newPage}` : ''}`;
   if (o.newPage) return `a new page opened: ${o.newPage}`;
-  if (o.added.length) return `new text on the page: "${o.added.join(' / ').slice(0, 300)}"`;
+  const fields = o.fields?.length ? `the field ${o.fields.slice(0, 4).join(', ')}` : '';
+  if (o.added.length) return `new text on the page: "${o.added.join(' / ').slice(0, 300)}"${fields ? `; ${fields}` : ''}`;
+  if (fields) return fields;
   if (o.controls) return 'controls on the page changed, no new text';
   if (o.moved) return 'the picture changed a little, but no text or control changed: it may have done nothing';
   return 'page did not change';

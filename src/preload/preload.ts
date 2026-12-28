@@ -224,8 +224,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   realClick: (wcId: number, x: number, y: number, backendNodeId?: number, how?: 'double' | 'right' | 'hover') =>
     ipcRenderer.invoke('input:click', wcId, x, y, backendNodeId, how),
-  realType: (wcId: number, text: string) =>
-    ipcRenderer.invoke('input:type', wcId, text),
+  realType: (wcId: number, text: string, atOnce?: boolean) =>
+    ipcRenderer.invoke('input:type', wcId, text, atOnce),
   abortTyping: () => ipcRenderer.invoke('input:type-abort'),
   // Iframes (formulários embutidos): árvore/coords por frame, clique e preenchimento no nó do frame.
   getFramesAx: (wcId: number) => ipcRenderer.invoke('cdp:frames-ax', wcId),
@@ -241,6 +241,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('cdp:node-coords', wcId, backendNodeIds),
   setControl: (wcId: number, backendNodeId: number, value: string) => ipcRenderer.invoke('cdp:set-control', wcId, backendNodeId, value),
   realDrag: (wcId: number, from: { x: number; y: number }, to: { x: number; y: number }) => ipcRenderer.invoke('input:drag', wcId, from, to),
+  // O que a página ainda espera da internet desde `since` (ver net-watch.ts).
+  netSince: (wcId: number, since: number) => ipcRenderer.invoke('cdp:net', wcId, since),
   verifyClick: (wcId: number, backendNodeId: number) =>
     ipcRenderer.invoke('cdp:verify-click', wcId, backendNodeId),
   fillNode: (wcId: number, backendNodeId: number, value: string) =>

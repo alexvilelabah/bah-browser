@@ -7,6 +7,7 @@ export type AgentAction =
   | { type: 'plan'; steps: string[] }
   | { type: 'store'; key: string; value: any; source?: string }
   | { type: 'extract_text'; max_chars?: number }
+  | { type: 'find_text'; text: string }
   | { type: 'extract_images'; min_width?: number }
   | { type: 'search_images'; query: string; min_width?: number; count?: number }
   | { type: 'harvest_images'; query: string; count?: number; min_width?: number }
@@ -67,6 +68,7 @@ const VALID_ACTIONS = new Set([
   'plan',
   'store',
   'extract_text',
+  'find_text',
   'extract_images',
   'search_images',
   'harvest_images',
@@ -268,6 +270,8 @@ export class PageAgent {
         return { type: 'plan', steps: Array.isArray(action.steps) ? action.steps.map(String) : [] };
       case 'store':
         return { type: 'store', key: String(action.key ?? ''), value: action.value, source: action.source ? String(action.source) : undefined };
+      case 'find_text':
+        return { type: 'find_text', text: String(action.text ?? action.query ?? '') };
       case 'extract_text':
         return { type: 'extract_text', max_chars: toOptionalNumber(action.max_chars) };
       case 'extract_images':
@@ -437,6 +441,7 @@ export function validateAction(a: AgentAction): string | null {
       if (!ok(a.ref) && !nonEmpty(a.text) && !(ok(a.x) && ok(a.y))) return 'drag needs where to start: "ref", "text", or "x" and "y"';
       return ok(a.to_ref) || nonEmpty(a.to_text) || (ok(a.to_x) && ok(a.to_y)) || ok(a.dx) || ok(a.dy) ? null : 'drag needs where to end: "to_ref", "to_text", or "to_x" and "to_y", or "dx"/"dy"';
     }
+    case 'find_text': return nonEmpty(a.text) ? null : 'find_text needs a non-empty "text"';
     case 'type': return nonEmpty(a.text) ? null : 'type needs non-empty "text"';
     case 'fill': return typeof a.value === 'string' ? null : 'fill needs a string "value"';
     case 'press': return nonEmpty(a.key) ? null : 'press needs a non-empty "key" (e.g. Enter, Escape, Tab)';

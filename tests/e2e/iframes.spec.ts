@@ -59,7 +59,7 @@ test('agent sees and fills fields inside same-origin and cross-origin iframes', 
     expect(await frameValue('about:srcdoc', `document.getElementById('em').value`)).toBe('ada@example.com');
     expect(paid).toBe('sent:4242');
     const prompts: string[] = await app.evaluate(() => (global as any).__e2ePrompts || []);
-    expect(prompts[1] || '').toMatch(/frame="embedded"/);
-    expect(prompts[1] || '').toMatch(new RegExp(`frame="localhost:\\d+"`));
+    expect(prompts[1] || '').toMatch(/embedded in the page \(embedded\)/);
+    expect(prompts[1] || '').toMatch(/embedded in the page \(localhost:\d+\)/);
   } finally { await app.close(); inner.close(); outer.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });

@@ -12,7 +12,9 @@ import { musicOrder, musicRequest, songTitle } from '../shared/music-request';
 import { heardNameFrom, heardNamePrompt } from '../shared/heard-name';
 import { asksMyName, firstNameFrom } from '../shared/spoken-text';
 import { closeOthersIds, closeRightIds, nextActiveAfterClose } from '../shared/tab-strip';
-import { actionOutcome, controlsKey, newLines } from '../shared/page-text';
+import { actionOutcome, controlsKey, fieldChanges, missedNotes, newLines } from '../shared/page-text';
+import { renderPage } from '../shared/page-view';
+import { beatOf, pageNotes, untilReady } from './page-ready';
 import { chooseInList, findTextTarget, inPage, isPlainPage } from './page-probes';
 import { RepeatGuard } from './repeat-guard';
 import { asksForScreen, dropOpener, firstSearch, onlyWantsAnswer, searchQueryOf } from '../shared/voice-intent';
@@ -67,6 +69,10 @@ import {
   observePageViaAXTree,
   waitForSettle,
   readPageLines,
+  openPage,
+  findTextOnPage,
+  type InteractiveElement,
+  noteWrittenField,
 } from './page-executor';
 import {
   STICKY_VISION_REASONS,
@@ -218,7 +224,7 @@ declare global {
       realDrag?: (wcId: number, from: { x: number; y: number }, to: { x: number; y: number }) => Promise<any>;
       onAgentClicked?: (cb: (p: { wcId: number; x: number; y: number }) => void) => () => void;
       realClick?: (wcId: number, x: number, y: number, backendNodeId?: number, how?: 'double' | 'right' | 'hover') => Promise<any>;
-      realType?: (wcId: number, text: string) => Promise<any>;
+      realType?: (wcId: number, text: string, atOnce?: boolean) => Promise<any>;
       abortTyping?: () => Promise<any>;
       realKey?: (wcId: number, key: string) => Promise<any>;
       frameClick?: (wcId: number, key: string, id: number) => Promise<any>;
@@ -227,6 +233,7 @@ declare global {
       getFramesCoords?: (wcId: number, key: string, ids: number[]) => Promise<{ ok: boolean; coords: Record<number, { x: number; y: number; w: number; h: number } | null> }>;
       getAxTree?: (wcId: number) => Promise<any>;
       getNodeCoords?: (wcId: number, backendNodeIds: number[]) => Promise<any>;
+      netSince?: (wcId: number, since: number) => Promise<{ pending: number; quiet: number } | null>;
       verifyClick?: (wcId: number, backendNodeId: number) => Promise<{ ok?: boolean; stale?: boolean; covered?: boolean; covering?: string; x?: number; y?: number; error?: string }>;
       fillNode?: (wcId: number, backendNodeId: number, value: string) => Promise<{ ok?: boolean; error?: string }>;
       downloadUrl?: (url: string, filename?: string) => Promise<{ success: boolean; started?: string; info?: { path: string; bytes: number; contentType?: string }; error?: string }>;
@@ -2500,6 +2507,17 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               const elementKey = (e: { tag?: string; text?: string; aria?: string; backendNodeId?: number }): string =>
                 e.backendNodeId != null ? `b:${e.backendNodeId}` : `t:${e.tag}|${(e.text || e.aria || '').slice(0, 40)}`;
               let prevElementKeys = new Set<string>();
+              // Avisos que a página mostrou por um instante. Devolve os que a IA ainda não viu e põe no histórico.
+              const toldNotes = new Set<string>();
+              let lastPressed = false;   // a última ação foi um clique ou Enter: o aviso é a resposta a ela
+              const tellNotes = async (wv: Electron.WebviewTag, lines: string[] | undefined): Promise<string[]> => {
+                const missed = missedNotes(await pageNotes(wv).catch(() => []), lines).filter(n => !toldNotes.has(n));
+                for (const n of missed) {
+                  toldNotes.add(n);
+                  history += `\nMESSAGE THE PAGE SHOWED FOR A MOMENT (may be gone from the screen, but it did appear): "${n}"`;
+                }
+                return missed;
+              };
               let skipManualHelpDetectionOnce = false;
               let resumedByHand = true;
               // FAST MODE (browser-use #2): queue of remaining batched actions to run
@@ -2517,7 +2535,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               // observation (2-8s on heavy pages) twice. carriedOcrText rides along so
               // Tesseract isn't re-run on an unchanged page either.
               let carriedObservation: ObservedState | null = null;
-              let carriedOcrText = '';
+              let carriedOcrText = '', ocrPage = '';   // o texto lido da foto e a página de que ele é
               // The frame travels with the carried observation: capture + resize + encode costs
               // ~200-600ms for pixels that are identical when the page did not change.
               let carriedShot: VisionImage | undefined = undefined;
@@ -2595,10 +2613,10 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               const sleep = (ms: number): Promise<void> => raceCancel(new Promise<void>(r => setTimeout(r, ms)));
               // Typing runs char-by-char in the main process; on Stop, tell main to abort
               // the in-flight type so it doesn't keep typing into the page after cancel.
-              const realTypeCancellable = async (id: number, text: string) => {
+              const realTypeCancellable = async (id: number, text: string, atOnce = false) => {
                 const onAbort = () => { window.electronAPI?.abortTyping?.(); };
                 signal?.addEventListener('abort', onAbort, { once: true });
-                try { return await window.electronAPI?.realType?.(id, text); }
+                try { return await window.electronAPI?.realType?.(id, text, atOnce); }
                 finally { signal?.removeEventListener('abort', onAbort); }
               };
               let solvedAt = '';   // página onde a PESSOA disse, no botão, que resolveu a verificação
@@ -3070,6 +3088,8 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   let fromQueue = false;
                   let stepEvaluation: string | undefined; // model's self-eval (for transcript)
                   let stepThought: string | undefined;
+                  // Surgiu um aviso depois do clique: o resto do lote foi planejado sem saber dele.
+                  if (lastPressed && actionQueue.length > 0 && (await tellNotes(wv, observation.lines)).length) actionQueue = [];
                   while (actionQueue.length > 0) {
                     const q = actionQueue.shift()!;
                     let a = q.action;
@@ -3098,9 +3118,12 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   // Result is plain text injected into the payload — no image sent to DeepSeek.
                   const ocrWcId = (wv as any).getWebContentsId?.() as number | undefined;
                   let ocrText = '';
-                  if (observationWasCarried) {
+                  const pageNow = `${observation.url}|${observation.text_sample}`;
+                  if (observationWasCarried && ocrPage === pageNow) {
                     // Page unchanged since last step — reuse last OCR instead of re-running Tesseract.
                     ocrText = carriedOcrText;
+                  } else if (imagesSent > 0 && shotForModel && !commandLooksLikeImageTextRead) {
+                    // A IA já está vendo a própria foto: ler as letras dela antes só atrasa o passo.
                   } else if (ocrWcId != null && window.electronAPI?.takeOcr && !commandLooksLikeGoogleLogin) {
                     try {
                       // framePngForOcr = the exact frame the model may get; OCR reads the same one.
@@ -3113,12 +3136,13 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       }
                     } catch { /* non-fatal */ }
                   }
-                  carriedOcrText = ocrText;
+                  carriedOcrText = ocrText; ocrPage = pageNow;
                   await settleShotBefore();   // OCR rodou em paralelo com a captura
                   // Mark elements that are NEW since the previous observation with a leading '*'
                   // (browser-use technique — helps the model spot a popup/modal that just appeared).
                   const curElementKeys = new Set<string>();
                   let newElementCount = 0;
+                  const newIds = new Set<number>();
                   const compactDom = observation.interactive_elements
                     .map(e => {
                       const attrs: string[] = [];
@@ -3127,6 +3151,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       if (e.pressed !== undefined) attrs.push(`pressed="${e.pressed}"`);
                       if (e.checked !== undefined) attrs.push(`checked="${e.checked}"`);
                       if (e.value) attrs.push(`value="${e.value}"`);
+                      else if (e.filled) attrs.push('filled="yes"');
                       if (e.options?.length) attrs.push(`options="${e.options.join(' | ')}"`);
                       if (e.placeholder) attrs.push(`placeholder="${e.placeholder.slice(0, 40)}"`);
                       if (e.href) attrs.push(`href="${e.href.slice(0, 60)}"`);
@@ -3136,11 +3161,13 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       const key = elementKey(e);
                       curElementKeys.add(key);
                       const isNew = step > 0 && prevElementKeys.size > 0 && !prevElementKeys.has(key);
-                      if (isNew) newElementCount++;
+                      if (isNew) { newElementCount++; newIds.add(e.id); }
                       const repeat = e.repeatNote ? ` [... +${e.repeatNote} elementos similares]` : '';
                       return `${isNew ? '*' : ' '}[${e.id}] <${e.tag}${attrStr}>${text}</${e.tag}>${repeat}`;
                     }).join('\n');
                   prevElementKeys = curElementKeys;
+                  // Página nova: tudo é novo, e marcar tudo não diz nada.
+                  if (newElementCount > observation.interactive_elements.length / 2) { newIds.clear(); newElementCount = 0; }
                   // Tarefa de aba normal não enxerga as abas anônimas (nome e endereço não vão pro
                   // modelo), igual a uma extensão no Chrome. O número fica, pra não trocar os índices.
                   const tabsList = tabsRef.current
@@ -3175,11 +3202,16 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     '',
                     `URL: ${observation.url}`,
                     `TITLE: ${observation.title}`,
+                    ...(observation.flow ? [
+                      `PAGE CONTENT (in reading order; use the [N] id with click_ref/fill_ref)${newElementCount > 0 ? `. ${newElementCount} marked with '*' are NEW since your last action` : ''}:`,
+                      renderPage(observation.flow, observation.interactive_elements, { isNew: e => newIds.has(e.id), max: 14000, from: observation.from }) || '(nothing visible yet)',
+                    ] : [
                     `INTERACTIVE ELEMENTS (use the [N] id with click_ref/fill_ref):${observation.interactive_elements.some(e => e.frame) ? ' frame="…" marks elements inside an embedded frame (form, payment, booking widget) — click_ref/fill_ref work on them the same way.' : ''}`,
                     newElementCount > 0 ? `(${newElementCount} element(s) marked with '*' are NEW since your last action — e.g. a popup/modal/result that just appeared)` : '',
                     compactDom || '(none detected)',
                     '',
-                    `PAGE TEXT: ${observation.text_sample.slice(0, 1500)}`,
+                    `PAGE TEXT: ${(observation.lines ? observation.lines.join('\n') : observation.text_sample).slice(0, 3000)}`,
+                    ]),
                     // Full OCR even when a frame is attached: main may still drop the image
                     // (capability/size/rejection) AFTER this payload is built, and then the OCR
                     // text is all the model has. The local context budget trims if needed.
@@ -3335,6 +3367,8 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   // isso, ou terminou junto): a resposta é de ANTES da mudança — descarta e refaz o
                   // passo, que começa pondo a mensagem no pedido. O Parar ganha de tudo.
                   if (interjectRef.current.queue.length > 0) { throwIfCancelled(); step--; continue; }
+                  // Idem para a resposta da página que chegou enquanto a IA pensava: sem isto ela mandava o formulário de novo.
+                  if (lastPressed && !result?.error && toldNotes.size < 12 && (await tellNotes(wv, observation.lines)).length) { throwIfCancelled(); step--; continue; }
                   if (result?.vision?.attached && shotForModel) {
                     imagesSent++;   // only frames the model really received count against the budget
                     // Main measured the encoded size; that is the space the model's x,y live in.
@@ -3621,8 +3655,18 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   // Real OS-level input via main process (Comet-style)
                   const wcId = (wv as any).getWebContentsId?.();
                   let toolResult: any;
+                  // O antes, para saber depois se a resposta à ação já chegou (ver page-ready.ts).
+                  const actedAt = Date.now();
+                  const [beatBefore] = await Promise.all([beatOf(wv, true), withTimeout(Promise.resolve(window.electronAPI?.netSince?.(wcId, actedAt) ?? null).catch(() => null), 1500, null)]);
                   if ((action.type === 'click_ref' || action.type === 'fill_ref') && wcId != null) {
-                    const target = observation.interactive_elements.find(e => e.id === action.ref);
+                    let target = observation.interactive_elements.find(e => e.id === action.ref);
+                    // O site redesenhou a lista entre a IA olhar e clicar: o mesmo botão agora é outro nó. Se só há um igual, é ele.
+                    const stale = async (e?: InteractiveElement) => e?.backendNodeId != null && !!(await window.electronAPI?.verifyClick?.(wcId, e.backendNodeId).catch(() => null))?.stale;
+                    if (target && await stale(target)) {
+                      const was = target, same = (e: InteractiveElement) => e.role === was.role && e.text === was.text && !!e.text;
+                      const now = observation.interactive_elements.filter(same).length === 1 ? (await observeFast(wv, 4000)).interactive_elements.filter(same) : [];
+                      if (now.length === 1) target = now[0];
+                    }
                     if (!target) {
                       toolResult = { success: false, error: `No element with ref @${action.ref}` };
                     } else {
@@ -3736,22 +3780,33 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       } else if (action.type === 'fill_ref') {
                         await new Promise(rr => setTimeout(rr, 200));
                         // Select existing content via JS (works for inputs and contenteditable)
-                        await withTimeout(
+                        const selectAll = () => withTimeout(
                           wv.executeJavaScript(`(function(){let el=document.activeElement;while(el&&el.shadowRoot&&el.shadowRoot.activeElement)el=el.shadowRoot.activeElement;if(!el)return;try{if(el.select)el.select();else if(el.setSelectionRange)el.setSelectionRange(0,(el.value||'').length);else{const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);}}catch(e){}})()`),
                           3000, null);
+                        const written = () => action.type === 'fill_ref' && action.value.trim() ? withTimeout(wv.executeJavaScript(`(function(){let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;if(!e||e===document.body||e.tagName==='IFRAME')return null;return 'value' in e?String(e.value):e.isContentEditable?e.innerText:null})()`) as Promise<string | null>, 2000, null) : Promise.resolve(null);
+                        await selectAll();
                         await new Promise(rr => setTimeout(rr, 80));
-                        await realTypeCancellable(wcId, action.value);
+                        await realTypeCancellable(wcId, action.value, true);
                         throwIfCancelled();
                         // Confere: campo vazio depois de digitar não é "deu certo".
-                        const left = action.value.trim() ? await withTimeout(wv.executeJavaScript(`(function(){let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;if(!e||e===document.body||e.tagName==='IFRAME')return null;return 'value' in e?String(e.value):e.isContentEditable?e.innerText:null})()`) as Promise<string | null>, 2000, null) : null;
+                        let left = await written();
+                        // Entrou pela metade (código dividido em caixinhas, campo que só ouve o teclado): letra por letra.
+                        const bare = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+                        if (left != null && !bare(left).includes(bare(action.value))) {
+                          await selectAll();
+                          await realTypeCancellable(wcId, action.value);
+                          throwIfCancelled();
+                          left = await written();
+                        }
                         if (left === '') r = { success: false, error: 'The field is still empty after typing — it did not accept this text.' };
                         // Número solto num painel (posição, tamanho) só vale quando a pessoa sai do campo.
-                        if (target.value) lastShapeStep = step;
-                        if (target.value) await withTimeout(wv.executeJavaScript(`(function(){const e=document.activeElement;if(e&&e.blur&&!e.form)e.blur()})()`), 2000, null);
+                        if (target.panel) lastShapeStep = step;
+                        if (target.panel) await withTimeout(wv.executeJavaScript(`(function(){const e=document.activeElement;if(e&&e.blur&&!e.form)e.blur()})()`), 2000, null);
                         if (commandLooksLikeYouTubeComment && action.value.trim()) youtubeCommentFilled = true;
                       }
                       toolResult = r ?? { success: true };
                       }
+                      if (action.type === 'fill_ref') noteWrittenField(wv, target.frameNode ? `${target.frameNode.key}:${target.frameNode.id}` : target.backendNodeId);
                       } // fim do if(!cancelled) — freio de segurança
                     }
                   } else if (action.type === 'drag' && wcId != null) {
@@ -4738,6 +4793,18 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     } catch (e: any) {
                       toolResult = { success: false, error: String(e?.message || e) };
                     }
+                  } else if (action.type === 'find_text') {
+                    onProgress({ kind: 'status', message: `🔎 Looking for "${action.text.slice(0, 60)}" on the page…` });
+                    const f = await findTextOnPage(wv, action.text, () => !!signal?.aborted);
+                    throwIfCancelled();
+                    if (f.found.length) {
+                      history += `\n\nFOUND "${action.text}" ON ${wv.getURL()}:\n${f.found.map((t, i) => `${i + 1}) ${t}`).join('\n')}\n`;
+                      toolResult = { success: true, info: { places: f.found.length, first: f.found[0].slice(0, 160) } };
+                    } else {
+                      toolResult = { success: false, error: f.end
+                        ? `"${action.text}" is not on this page (the whole page was read, to the end). Try fewer or other words, this site's own search, or another page.`
+                        : `"${action.text}" was not found yet; the page goes on. Use find_text again to continue from here, or this site's own search.` };
+                    }
                   } else if (action.type === 'report') {
                     // Final synthesized answer to user — exits loop.
                     // Modelo fraco às vezes manda report com summary VAZIO ("qual a capital
@@ -4803,8 +4870,13 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       await new Promise(r => setTimeout(r, 200));
                       waited += 200;
                     }
-                    // Then wait for it to load
-                    await sleep(4000);
+                    // O endereço entrou na aba; o resto da espera é a de sempre, logo abaixo.
+                    const opened = webviewRefs.current.get(newId) as Electron.WebviewTag | undefined;
+                    for (const until = Date.now() + 8000; opened && Date.now() < until;) {
+                      throwIfCancelled();
+                      try { if (/^https?:/i.test(opened.getURL()) && !opened.isLoading()) break; } catch { /* ainda nascendo */ }
+                      await new Promise(r => setTimeout(r, 120));
+                    }
                     }
                   } else if (action.type === 'close_tab') {
                     const target = tabsRef.current[action.tab];
@@ -4843,8 +4915,9 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     const riskCancel = await gateRisk(riskForAction(action as any, undefined, wv.getURL?.() || ''));
                     // Bounded: on hung pages any executeJavaScript-based action (scroll,
                     // click_text fallback, fill...) would otherwise never resolve.
-                    toolResult = riskCancel ?? await withTimeout(executeBrowserAction(wv, action),
-                      12000,
+                    const opening = action.type === 'navigate';
+                    toolResult = riskCancel ?? await withTimeout(action.type === 'navigate' ? openPage(wv, action.url, () => !!signal?.aborted) : executeBrowserAction(wv, action),
+                      opening ? 26000 : 12000,
                       { success: false, error: `${action.type} timed out — page scripts are unresponsive. Use OCR TEXT or navigate to a DIFFERENT site.` });
                   }
                   // Internal actions (plan/store/extract_text) never change the page — skip the
@@ -4862,27 +4935,28 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     // de fora, porque a escolha pode encher o campo seguinte; e o último do lote espera como sempre.
                     const filled = action.type === 'fill_ref' ? observation.interactive_elements.find(e => e.id === action.ref) : undefined;
                     const midForm = !!filled && actionQueue.length > 0 && /^(textbox|input|textarea)$/i.test(filled.role || filled.tag || '') && !wv.isLoading();
-                    if (!midForm) await waitForWebviewSettled(wv, observation.url);
+                    // Trocou de aba? O que interessa agora é a aba nova.
+                    const wvNow = getActiveWebview() || wv;
+                    let ready = toolResult?.info?.ready === true;
+                    if (midForm) await new Promise(r => setTimeout(r, 120));
+                    else if (!ready) ready = await untilReady(wvNow, actedAt, { max: 8000, busyBefore: wvNow === wv ? beatBefore?.busy : 0, cancelled: () => !!signal?.aborted });
                     throwIfCancelled();
-                    // Short adaptive debounce. waitForWebviewSettled already waited for
-                    // did-stop-loading/navigate; we only add a small buffer for lazy content
-                    // after a real navigation. The SPA-skeleton loop below re-waits if needed.
-                    const urlChanged = wv.getURL() !== observation.url;
-                    await new Promise(r => setTimeout(r, urlChanged ? 1200 : midForm ? 120 : 400));
+                    const urlChanged = wvNow.getURL() !== observation.url;
                     screenshotAfter = await withTimeout(captureScreenshot(), 8000, undefined as any);
-                    afterObservation = await observeFast(wv, observeTimeoutMs);
+                    afterObservation = await observeFast(wvNow, observeTimeoutMs);
                     rememberObservedSite(afterObservation);
-                    // Clique num botão e nada novo na página: a resposta pode estar vindo da internet. Olha de novo por até 3 s.
+                    // Clique num botão e nada novo na página: olha de novo por mais 1 s (a resposta que vem da internet já foi esperada).
                     const pressed = action.type === 'click_ref' || action.type === 'click_text' || (action.type === 'press' && /enter/i.test(action.key || ''));
                     if (pressed && toolResult?.success !== false && !urlChanged && observation.lines && afterObservation.lines && !downloadEventsRef.current.length
-                      && !newLines(observation.lines, afterObservation.lines).length && controlsKey(observation.interactive_elements) === controlsKey(afterObservation.interactive_elements)) {
-                      for (const until = Date.now() + 3000; Date.now() < until;) {
+                      && !newLines(observation.lines, afterObservation.lines).length && (controlsKey(observation.interactive_elements) === controlsKey(afterObservation.interactive_elements)
+                        || observation.interactive_elements.some(e => e.filled && afterObservation.interactive_elements.some(a => a.backendNodeId === e.backendNodeId && !a.filled)))) {   // o formulário esvaziou: foi enviado
+                      for (const until = Date.now() + 1000; Date.now() < until;) {
                         await new Promise(r => setTimeout(r, 250));
                         throwIfCancelled();
-                        const now = await withTimeout(readPageLines(wv), 1500, undefined);
+                        const now = await withTimeout(readPageLines(wvNow), 1500, undefined);
                         if (!now) break;
-                        if (wv.getURL() !== observation.url || newLines(observation.lines, now).length) {
-                          afterObservation = await observeFast(wv, observeTimeoutMs);
+                        if (wvNow.getURL() !== observation.url || newLines(observation.lines, now).length) {
+                          afterObservation = await observeFast(wvNow, observeTimeoutMs);
                           screenshotAfter = await withTimeout(captureScreenshot(), 8000, undefined as any);
                           break;
                         }
@@ -4893,11 +4967,12 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     const afterCount = afterObservation.interactive_elements.length;
                     let extraTries = 0;
                     const fewControls = (afterCount < 8 && afterObservation.url !== simplePage) || (beforeCount > 20 && afterCount < beforeCount * 0.4);
-                    const plain = fewControls && !isHungObservation(afterObservation) && await looksPlain(wv);
+                    // Tudo chegou e parou: poucos botões é o jeito da página, não falta de carregar.
+                    const plain = fewControls && !isHungObservation(afterObservation) && ((ready && afterCount > 0) || await looksPlain(wvNow));
                     if (plain && afterCount < 8 && afterCount > 0) simplePage = afterObservation.url;
                     while (!plain && extraTries < 2 && !isHungObservation(afterObservation) && ((afterCount < 8 && afterObservation.url !== simplePage) || (beforeCount > 20 && afterCount < beforeCount * 0.4))) {
                       await new Promise(r => setTimeout(r, 2000));
-                      afterObservation = await observeFast(wv, observeTimeoutMs);
+                      afterObservation = await observeFast(wvNow, observeTimeoutMs);
                       rememberObservedSite(afterObservation);
                       screenshotAfter = await withTimeout(captureScreenshot(), 8000, undefined as any);
                       if (afterObservation.interactive_elements.length >= 8 && afterObservation.interactive_elements.length >= beforeCount * 0.4) break;
@@ -4936,7 +5011,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     note: formatAction(action),
                   });
                   // Internal-state actions (plan/store/extract) don't change the page — don't penalize them
-                  const internalAction = action.type === 'plan' || action.type === 'store' || action.type === 'extract_text' || action.type === 'dialog'
+                  const internalAction = action.type === 'find_text' || action.type === 'plan' || action.type === 'store' || action.type === 'extract_text' || action.type === 'dialog'
                     || action.type === 'extract_images' || action.type === 'search_images' || action.type === 'harvest_images' || action.type === 'generate_image' || action.type === 'download' || action.type === 'download_video' || action.type === 'open_download' || action.type === 'web_search'
                     || action.type === 'read_aloud' || action.type === 'wait';
                   if (internalAction) {
@@ -4947,12 +5022,16 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   previousStateKey = stateKeyAfter;
                   // Carry the post-action observation into the next step (consumed there if the URL still matches).
                   carriedObservation = afterObservation;
+                  lastPressed = !pageNeutralAction && !/^(fill|type|scroll|wait|find)/.test(action.type);
+                  const flashed = pageNeutralAction ? [] : await tellNotes(getActiveWebview() || wv, afterObservation.lines);
                   lastActionSummary = formatAction(action).slice(0, 120);
-                  lastActionOutcome = pageNeutralAction ? 'it does not touch the page; see its RESULT in the history' : actionOutcome({
+                  lastActionOutcome = pageNeutralAction || action.type === 'find_text' ? 'it does not touch the page; see its RESULT in the history' : actionOutcome({
                     newPage: afterObservation.url !== observation.url && (afterObservation.title || afterObservation.url),
                     added: newLines(observation.lines || [], afterObservation.lines || []),
+                    fields: fieldChanges(observation.interactive_elements, afterObservation.interactive_elements),
                     controls: controlsKey(observation.interactive_elements) !== controlsKey(afterObservation.interactive_elements),
                     moved: hadVisibleEffect,
+                    flashed,
                   });
                   // Reuse is only safe when nothing moved: a stale frame makes the model aim at
                   // pixels that are no longer there.

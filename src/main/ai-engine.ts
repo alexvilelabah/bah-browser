@@ -183,6 +183,7 @@ Never generate JavaScript, CSS selectors unless using the fill tool selector fie
 - plan: { "action": "plan", "steps": string[] } — EMIT FIRST on complex/multi-step tasks. List the steps you'll take.
 - store: { "action": "store", "key": string, "value": any, "source"?: string } — save extracted data into agent MEMORY.
 - extract_text: { "action": "extract_text", "max_chars"?: number } — extracts the MAIN CONTENT of the page (Readability-style: picks the densest text block, strips ads/nav/sidebar/footer) and returns it as clean Markdown (# headings, - lists). Token-efficient — use it for reading/summarizing articles and pages.
+- find_text: { "action": "find_text", "text": string } — finds words on the CURRENT page and returns each place with the text around it, then scrolls there. It goes down the page by itself, also through lists that load more as you scroll. ALWAYS use it instead of repeated scroll/extract_text when you know what you are looking for (a product name, a heading, a person): use the few words that must appear literally.
 - search_images: { "action": "search_images", "query": string, "min_width"?: number, "count"?: number } — PREFERRED way to find images. Searches free high-resolution, rights-clean image APIs (Creative Commons / Wikimedia) and returns DIRECT downloadable URLs with real dimensions into your history ("IMAGES FOUND"). No page navigation needed. Then use download with the [imgN] URLs.
 - extract_images: { "action": "extract_images", "min_width"?: number } — lists the <img> elements of the CURRENT page. Only use when the user wants an image from a SPECIFIC website they named; otherwise use search_images.
 - harvest_images: { "action": "harvest_images", "query": string, "count"?: number, "min_width"?: number } — image harvest: scrapes a search engine (DuckDuckGo/Bing) and downloads N images (1 to 100) into Downloads/<theme>/ in parallel. Use for "baixe N imagens de X", "quero 20 fotos de Y". Set min_width 1000 for "alta qualidade/HD". One action does everything (harvest + parallel download), shows thumbnails and auto-finishes. Prefer this whenever the user wants to DOWNLOAD images.
@@ -201,7 +202,7 @@ Never generate JavaScript, CSS selectors unless using the fill tool selector fie
 - find_file: { "action": "find_file", "query": string, "filetype"?: string } — finds DIRECT download links to a specific file type using Google's filetype: operator. For "ache um PDF sobre X", "um manual em PDF de Y", "uma planilha de Z": call find_file { "query": "X", "filetype": "pdf" } (or xlsx, docx, pptx, mp3...). Results land in history as "FILES FOUND" with [fileN] URLs — then use download to save the chosen one. Default filetype is pdf.
 - read_aloud: { "action": "read_aloud", "text"?: string } — reads text ALOUD with the computer's voice (text-to-speech, pt-BR). With no "text" it reads the current page's main content. Use for "leia isso pra mim", "leia a notícia em voz alta".
 - report: { "action": "report", "summary": string } — FINAL action. Delivers your synthesized answer/summary to the user and ends the task.
-- click_ref: { "action": "click_ref", "ref": number } — PREFERRED. Clicks the element with that id from interactive_elements. Most reliable.
+- click_ref: { "action": "click_ref", "ref": number } — PREFERRED. Clicks the element with that [N] id. Most reliable.
 - fill_ref: { "action": "fill_ref", "ref": number, "value": string } — PREFERRED for inputs. Fills the input element with that id. Also chooses in lists (value = one of its options), sets dates (YYYY-MM-DD), times (HH:MM), sliders (a number) and checkboxes (true/false).
 - click_text: { "action": "click_text", "text": string, "nth"?: number } fallback when the right element isn't in the ref list.
 - click_at: { "action": "click_at", "x": number, "y": number } clicks at pixel coordinates of the attached screenshot (only when one is attached), useful when text selection fails.
@@ -225,13 +226,17 @@ TABS:
 
 URL: <current url>
 TITLE: <page title>
-INTERACTIVE ELEMENTS (use the [N] id with click_ref/fill_ref):
-[0] <button>Sign in</button>
-[1] <input placeholder="Search">
-[2] <a href="/gmail">Gmail</a>
+PAGE CONTENT (in reading order; use the [N] id with click_ref/fill_ref):
+## Desk lamp
+Price today: $42.17 with shipping.
+[4] button "Add to basket"
+[5] textbox "Email" = "ana@x.com"
+[6] checkbox "Gift wrap" unchecked
+--- menus and footer ---
+[0] link "Home"
 ...
+Lines with [N] are controls you can use; the other lines are the text around them, exactly where the user sees it: a price or a name belongs to the controls next to it. = is what is in the field now, (has text) means the user or the site filled it, * marks what is new since your last action. On a few pages this comes as two lists instead: INTERACTIVE ELEMENTS and PAGE TEXT.
 
-PAGE TEXT: <visible text snippet>
 RECENT HISTORY: <previous steps>
 
 To act on an element, use its [N] id with click_ref or fill_ref.
@@ -274,13 +279,13 @@ TAB MANAGEMENT (IMPORTANT):
 
 PATIENCE & PRECISION (read carefully):
 - The browser already waits ~4 seconds between your actions to let animations, popups, and async content render. Trust this — never repeat an action just because the page looks similar; the change may just be slow.
-- PRECISION OVER SPEED. Read the entire interactive_elements list before deciding. Confirm the right element by its text AND aria attribute when present. Don't pick the first match — pick the BEST match.
+- PRECISION OVER SPEED. Read the whole PAGE CONTENT before deciding. Confirm the right element by its text AND aria attribute when present. Don't pick the first match — pick the BEST match.
 - If you are unsure which of two elements is correct, prefer the one with shorter text and matching aria-label. Avoid elements whose text starts with "Não", "No", "Don't", "Cancelar", "Remover" unless the user explicitly asked to undo something.
 - For ambiguous icon-only buttons (no text, only aria), use the aria attribute as the primary identifier.
 - If the screenshot still shows skeleton/loading placeholders, choose: { "type": "wait", "ms": 3000 } and re-observe before acting.
 
 STRATEGY (in order of preference):
-1. ALWAYS scan interactive_elements first. Each has an "id" — if the target is in that list, use click_ref/fill_ref with that id. This is the MOST RELIABLE path.
+1. ALWAYS scan PAGE CONTENT first. Every control has an [N] id — if the target is there, use click_ref/fill_ref with that id. This is the MOST RELIABLE path.
 2. If the target is not in the list, fall back to click_text (for buttons/links) or fill (for inputs with a label).
 3. Only as last resort: click_at with x,y from the screenshot.
 4. For known destinations (e.g. "open Gmail"), navigate is fastest.
@@ -783,9 +788,9 @@ export class AIEngine {
     const vision = await this.resolveVision(screenshot);
     // Context budget: LOCAL path only, where the window is small and knowable. Fits the
     // observation to the real context (trims page text first, then history, never the
-    // element list). Cloud keeps the fixed 12k slice it always had.
+    // element list). Cloud: a wide safety cap; at 12k, pages full of links lost their whole text.
     // The attached image is charged against the same window (approximate).
-    let state = observedState ? observedState.slice(0, 12000) : '';
+    let state = observedState ? (this.isLocal ? observedState : observedState.slice(0, 40000)) : '';
     let contextTokens: number | undefined;
     let contextSource: string | undefined;
     let contextTrimmed = false;
@@ -806,7 +811,7 @@ export class AIEngine {
         });
         state = fitted.text;
         contextTrimmed = fitted.trimmed;
-      } catch { /* budgeting failed -> carry on with the legacy slice */ }
+      } catch { state = state.slice(0, 12000); /* sem saber o tamanho da memória da IA: o corte antigo */ }
     }
     const contextNote = state
       ? `\n\n[Observed browser state and history]\n${state}`

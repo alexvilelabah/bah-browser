@@ -134,3 +134,76 @@ export function isPlainPage(): Promise<boolean> {
   const before = size();
   return new Promise(done => setTimeout(() => done(!busy() && size() === before && (document.body?.innerText || '').trim().length === text), 400));
 }
+
+/** Procura um texto na página (também nos componentes fechados do site) e rola até ele. `loose` = as palavras soltas, no mesmo bloco. */
+export function findOnPage(text: string, loose: boolean): string[] {
+  const flat = (s: string | null | undefined) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const wanted = flat(text), words = wanted.split(' ').filter(w => w.length > 2);
+  if (!wanted || (loose && words.length < 2)) return [];
+  const match = (t: string) => loose ? words.every(w => t.includes(w)) : t.includes(wanted);
+  const has = (e: Element) => match(flat(e.textContent));
+  const kids = (e: Element) => [...Array.from(e.children), ...Array.from(e.shadowRoot?.children || [])];
+  const shown = (e: Element) => e.getClientRects().length > 0 && (e as any).checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  const hits: Element[] = [];
+  const dig = (e: Element): boolean => {
+    let deeper = false;
+    for (const k of kids(e)) {
+      if (hits.length >= 40) return true;
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(k.tagName) || (!k.shadowRoot && !k.querySelector('*') && !has(k))) continue;
+      if ((has(k) || k.shadowRoot) && dig(k)) deeper = true;
+    }
+    if (deeper) return true;
+    if (e === document.body || !shown(e)) return false;
+    // Só o que está escrito na tela: muita loja guarda a lista inteira de produtos no código da página.
+    const t = flat((e as HTMLElement).innerText);
+    if (!match(t) || (loose && t.length > 400)) return false;
+    hits.push(e);
+    return true;
+  };
+  dig(document.body);
+  if (!hits.length) return [];
+  // O preço costuma estar ao lado do nome, não dentro dele: conta o bloco em volta.
+  const around = (e: Element) => {
+    let box = e;
+    for (let up = 0; up < 5 && box.parentElement && box.parentElement !== document.body; up++) {
+      const t = (box.parentElement as HTMLElement).innerText || '';
+      if (t.length > 500) break;
+      box = box.parentElement;
+      if (t.length > 160) break;
+    }
+    const t = ((box as HTMLElement).innerText || e.textContent || '').replace(/\s*\n\s*/g, ' / ').replace(/[ \t]+/g, ' ').trim();
+    const at = Math.max(0, flat(t).indexOf(loose ? words[0] : wanted) - 200);
+    return t.slice(at, at + 500);
+  };
+  const main = hits.filter(e => !e.closest('nav,header,footer,aside'));
+  const best = main.length ? main : hits;
+  best[0].scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior });
+  return Array.from(new Set(best.map(around))).slice(0, 5);
+}
+
+export type PageMove = { tall: number; end: boolean; seen: string[] };
+
+/** Rola a página, ou a lista que rola dentro dela, e diz até onde ela vai. `seen` = o que estava à vista antes. */
+export function movePage(to: 'top' | 'end' | 'step' | 'stay'): PageMove {
+  const page = document.scrollingElement || document.documentElement;
+  let box: Element = page;
+  if (page.scrollHeight <= innerHeight + 50) {
+    const lists = Array.from(document.querySelectorAll('main,div,ul,section,table')).filter(e => e.clientHeight > 150 && e.scrollHeight > e.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+    box = lists.sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0] || page;
+  }
+  const view = box === page ? innerHeight : box.clientHeight;
+  const seen: string[] = [];
+  const texts = document.createTreeWalker(box === page ? document.body : box, NodeFilter.SHOW_TEXT);
+  for (let n = texts.nextNode(), i = 0; n && i < 5000 && seen.length < 8; n = texts.nextNode(), i++) {
+    const t = (n.nodeValue || '').trim(), r = t.length > 5 ? n.parentElement!.getBoundingClientRect() : null;
+    if (r && r.height > 0 && r.top > innerHeight * 0.3 && r.bottom < innerHeight) seen.push(t);
+  }
+  if (to !== 'stay') box.scrollTo({ top: to === 'top' ? 0 : to === 'end' ? box.scrollHeight : box.scrollTop + view * 0.85, behavior: 'instant' as ScrollBehavior });
+  return { tall: box.scrollHeight, end: box.scrollTop + view >= box.scrollHeight - 5, seen };
+}
+
+/** Quantos destes textos ainda existem na página. */
+export function stillThere(texts: string[]): number {
+  const all = document.body.innerText || '';
+  return texts.filter(t => all.includes(t)).length;
+}

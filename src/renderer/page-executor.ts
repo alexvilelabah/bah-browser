@@ -1,10 +1,13 @@
 import { setPageControl } from '../shared/page-control';
 import { PAGE_TEXT } from '../shared/page-text';
-import { inPage, readClickSpots, readFieldNames, type BareField, type ClickSpot } from './page-probes';
+import { pageFlow, type FlowItem } from '../shared/page-view';
+import { untilReady } from './page-ready';
+import { findOnPage, inPage, movePage, readClickSpots, readFieldNames, stillThere, type BareField, type ClickSpot, type PageMove } from './page-probes';
 export type BrowserAction =
   | { type: 'plan'; steps: string[] }
   | { type: 'store'; key: string; value: any; source?: string }
   | { type: 'extract_text'; max_chars?: number }
+  | { type: 'find_text'; text: string }
   | { type: 'extract_images'; min_width?: number }
   | { type: 'search_images'; query: string; min_width?: number; count?: number }
   | { type: 'harvest_images'; query: string; count?: number; min_width?: number }
@@ -59,7 +62,9 @@ export interface InteractiveElement {
   backendNodeId?: number; // CDP node id for precise clicking
   frame?: string;         // dentro de um iframe (host dele): sem backendNodeId — clique por coordenada
   frameNode?: { key: string; id: number };   // nó no documento do iframe (preencher sem depender de foco)
-  value?: string;         // campo sem nome no site: o número que está nele agora
+  value?: string;         // o que está no campo agora: só os que a IA preencheu e os números de um editor
+  filled?: boolean;       // tem algo escrito (sem dizer o quê)
+  panel?: boolean;        // número solto num painel de editor (posição, tamanho)
   options?: string[];     // lista suspensa: as opções (a escolhida com *)
   repeatNote?: number;    // "+N elementos similares" colapsados após este (poda de payload)
 }
@@ -68,6 +73,8 @@ export interface ObservedState {
   url: string;
   title: string;
   text_sample: string;
+  flow?: FlowItem[];      // a página na ordem de leitura, textos e controles juntos (page-view.ts)
+  from?: string;         // página rolada: a primeira linha à vista
   lines?: string[];      // todo o texto visível, em linhas (não vai pra IA; serve pra achar o que é novo)
   interactive_elements: InteractiveElement[];
   dismissed?: string;   // rótulo do aviso de cookie/consent que o porteiro fechou (se houve)
@@ -90,6 +97,7 @@ export function formatAction(action: BrowserAction): string {
     case 'plan': return `plan(${action.steps?.length ?? 0} steps)`;
     case 'store': return `store(${action.key}=${JSON.stringify(action.value).slice(0, 60)}${action.source ? ` from ${action.source}` : ''})`;
     case 'extract_text': return `extract_text()`;
+    case 'find_text': return `find_text("${shorten(action.text)}")`;
     case 'extract_images': return `extract_images(${action.min_width ? `min ${action.min_width}px` : ''})`;
     case 'search_images': return `search_images("${shorten(action.query, 50)}"${action.count ? `, ${action.count}` : ''})`;
     case 'harvest_images': return `harvest_images("${shorten(action.query, 50)}", ${action.count || 10}${action.min_width ? `, min ${action.min_width}px` : ''})`;
@@ -215,13 +223,17 @@ export async function observePageViaAXTree(
   // PORTEIRO: fecha aviso de cookie/consent ANTES de observar (0 token, proativo)
   const dismissed = await dismissOverlays(wv);
 
+  let scraped: ObservedState | undefined;
   // --- Attempt AX Tree path ---
   if (wcId != null && window.electronAPI?.getAxTree && window.electronAPI?.getNodeCoords) {
     try {
       const axResult = await window.electronAPI.getAxTree(wcId);
-      if (axResult?.ok && Array.isArray(axResult.nodes) && axResult.nodes.length > 5) {
-        const elements = buildElementsFromAXTree(axResult.nodes);
-        if (elements.length > 0) {
+      if (axResult?.ok && Array.isArray(axResult.nodes) && axResult.nodes.length > 1) {
+        const elements = buildElementsFromAXTree(axResult.nodes, id => writtenByAI.has(fieldKey(wcId, wv.getURL(), id)));
+        // Iframes (formulário de vaga, pagamento, reserva embutidos): a árvore da página não os inclui. Vêm antes de
+        // qualquer desistência: há página que é só o formulário embutido, sem nenhum controle próprio.
+        const { els: frameEls, flow: frameFlow } = await collectFrames(wcId, id => writtenByAI.has(fieldKey(wcId, wv.getURL(), id)));
+        if (elements.length + frameEls.length > 0) {
           // Resolve coordinates for all elements in a single IPC round-trip
           const idsToResolve = elements
             .filter(e => e.backendNodeId != null)
@@ -242,11 +254,11 @@ export async function observePageViaAXTree(
 
           await nameBareFields(wv, elements);
           const spots = await clickSpots(wv, elements);
-          // Iframes (formulário de vaga, pagamento, reserva embutidos): a árvore da página não os inclui.
-          const frameEls = await collectFrameElements(wcId).catch(() => [] as InteractiveElement[]);
           // Filter out elements with no resolved coordinates (off-screen / hidden)
-          const allVisible = [...elements, ...spots, ...frameEls].filter(e => e.w > 0 && e.h > 0 && e.x > 0 && e.y > 0);
-          if (allVisible.length >= 4) {
+          const allVisible = [...elements, ...spots, ...frameEls].filter(e => e.w > 0 && e.h > 0 && e.x > 0 && (e.y > 0 || e.backendNodeId != null));
+          // Poucos controles: página simples ou árvore ainda incompleta? Quem decide é a leitura direta da página.
+          if (allVisible.length < 4 && !frameEls.length) scraped = await wv.executeJavaScript(OBSERVE_SCRIPT) as ObservedState;
+          if (allVisible.length > 0 && (scraped?.interactive_elements?.length ?? 0) <= allVisible.length) {
             // PRIORIZAÇÃO POR VIEWPORT (pedido do Gemini): coords do getBoxModel são
             // relativas à viewport, então y <= innerHeight = está na tela. Elementos
             // visíveis vêm PRIMEIRO; os abaixo da dobra entram só como amostra (60) —
@@ -254,9 +266,11 @@ export async function observePageViaAXTree(
             // (O agente ainda pode rolar a página pra revelar o resto.)
             let vh = 900;
             try { vh = (await wv.executeJavaScript('window.innerHeight')) || 900; } catch { /* default */ }
-            const inView = allVisible.filter(e => e.y <= vh);
+            const inView = allVisible.filter(e => e.y > 0 && e.y <= vh);
             const below = allVisible.filter(e => e.y > vh);
-            const visible = [...inView, ...below.slice(0, 60)].slice(0, 200);
+            // Os de cima também: com a página rolada, o campo a corrigir ficou lá e a IA não tinha como usá-lo.
+            const above = allVisible.filter(e => e.y <= 0).slice(-40);
+            const visible = [...inView, ...above, ...below.slice(0, 60)].slice(0, 200);
             // Navalha de payload (poda agressiva) + medição da economia TOTAL
             // (bruto = todos os elementos resolvidos; final = após viewport + poda).
             const approxChars = (arr: InteractiveElement[]) =>
@@ -268,9 +282,12 @@ export async function observePageViaAXTree(
             pruned.forEach((el, i) => { el.id = i; });
             const url = wv.getURL();
             const title = wv.getTitle();
-            const lines = await readPageLines(wv);
-            const text_sample = lines ? sampleOf(lines) : await getTextSample(wv);
-            return { url, title, text_sample, lines, interactive_elements: pruned, dismissed: dismissed || undefined };
+            const read = await readPage(wv), own = read?.lines;
+            const text_sample = own ? sampleOf(own) : await getTextSample(wv);
+            // O texto dos quadros conta como texto da página: é por ele que se sabe se o clique lá dentro deu resultado.
+            const inFrames = frameFlow.flatMap(i => i.text ? [i.text] : []), named = new Set(frameFlow.map(i => i.text ?? i.name));
+            const lines = own && [...own, ...inFrames.filter(t => !own.includes(t))];
+            return { url, title, text_sample, lines, flow: own && [...pageFlow(axResult.nodes, own.filter(l => !named.has(l))), ...frameFlow], from: read?.from || undefined, interactive_elements: pruned, dismissed: dismissed || undefined };
           }
         }
       }
@@ -280,7 +297,7 @@ export async function observePageViaAXTree(
   }
 
   // --- Fallback: DOM scraping ---
-  const fallback = await wv.executeJavaScript(OBSERVE_SCRIPT) as ObservedState;
+  const fallback = scraped ?? await wv.executeJavaScript(OBSERVE_SCRIPT) as ObservedState;
   if (fallback?.interactive_elements?.length) {
     fallback.interactive_elements = prunePayloadElements(fallback.interactive_elements);
     fallback.interactive_elements.forEach((el, i) => { el.id = i; });
@@ -291,25 +308,28 @@ export async function observePageViaAXTree(
   return fallback;
 }
 
-/** Elementos dos iframes, com coordenadas na viewport da página e o host do iframe em `frame`. */
-async function collectFrameElements(wcId: number): Promise<InteractiveElement[]> {
+/** O que há nos iframes: elementos com coordenadas na viewport da página (host do iframe em `frame`) e o conteúdo na ordem de leitura. */
+async function collectFrames(wcId: number, written: (id: string) => boolean): Promise<{ els: InteractiveElement[]; flow: FlowItem[] }> {
   const api = window.electronAPI as any;
-  if (!api?.getFramesAx || !api?.getFramesCoords) return [];
-  const r = await api.getFramesAx(wcId);
-  const out: InteractiveElement[] = [];
+  const out: InteractiveElement[] = [], flow: FlowItem[] = [];
+  if (!api?.getFramesAx || !api?.getFramesCoords) return { els: out, flow };
+  const r = await api.getFramesAx(wcId).catch(() => null);
   for (const f of r?.frames || []) {
-    const els = buildElementsFromAXTree(f.nodes).slice(0, 60);
+    const els = buildElementsFromAXTree(f.nodes, id => written(`${f.key}:${id}`)).slice(0, 60);
     const ids = els.map(e => e.backendNodeId).filter((x): x is number => x != null);
     if (!ids.length) continue;
-    const c = await api.getFramesCoords(wcId, f.key, ids);
+    const c = await api.getFramesCoords(wcId, f.key, ids).catch(() => null);
+    const before = out.length;
     for (const el of els) {
       const b = el.backendNodeId != null ? c?.coords?.[el.backendNodeId] : null;
       if (!b) continue;
       // Sem backendNodeId: o id é de OUTRO documento (colidiria com os da página). Age por coordenada.
       out.push({ ...el, ...b, backendNodeId: undefined, frame: f.label, frameNode: { key: f.key, id: el.backendNodeId! } });
     }
+    // Quadro sem nada à vista (medidor, anúncio escondido) não entra no texto.
+    if (out.slice(before).some(e => e.w > 0 && e.h > 0)) flow.push(...pageFlow(f.nodes, [], { key: f.key, label: f.label }));
   }
-  return out;
+  return { els: out, flow };
 }
 
 // Roles considered interactive by the AX tree
@@ -327,7 +347,17 @@ const INTERACTIVE_TAGS = new Set(['a', 'button', 'input', 'textarea', 'select'])
 // que não aceitam a data inteira: a IA vê só o campo.
 const PICKERS: Record<string, string> = { Date: 'date', InputTime: 'time', DateTime: 'datetime', ColorWell: 'color' };
 
-function buildElementsFromAXTree(nodes: any[]): InteractiveElement[] {
+// Os campos que a própria IA preencheu. Só deles ela vê o que está escrito; dos outros sabe apenas que não estão
+// vazios: pode ser um código ou documento que a pessoa digitou.
+const writtenByAI = new Set<string>();
+const fieldKey = (wcId: number, url: string, id: number | string) => `${wcId}|${url.split(/[?#]/)[0]}|${id}`;
+export function noteWrittenField(wv: Electron.WebviewTag, id: number | string | undefined): void {
+  if (id == null) return;
+  if (writtenByAI.size > 400) writtenByAI.clear();
+  try { writtenByAI.add(fieldKey(wv.getWebContentsId(), wv.getURL(), id)); } catch { /* aba fechou */ }
+}
+
+function buildElementsFromAXTree(nodes: any[], written: (id: number) => boolean = () => false): InteractiveElement[] {
   // Build a map from nodeId for parent lookups
   const nodeMap = new Map<string, any>();
   for (const n of nodes) nodeMap.set(n.nodeId, n);
@@ -363,10 +393,12 @@ function buildElementsFromAXTree(nodes: any[]): InteractiveElement[] {
     const disabledProp = node.properties?.find((p: any) => p.name === 'disabled');
     // Skip truly disabled elements
     if (disabledProp?.value?.value === true) continue;
+    const writable = node.properties?.some((p: any) => p.name === 'editable' && p.value?.value === 'plaintext');
+    const inField = writable ? String(node.value?.value ?? '').replace(/\s+/g, ' ').trim() : '';
 
     elements.push({
       id: elements.length,
-      tag,
+      tag: writable && tag === 'select' ? 'input' : tag,   // campo com sugestões: escreve-se nele
       text: name.slice(0, 120),
       x: 0, // will be resolved by DOM.getBoxModel
       y: 0,
@@ -377,6 +409,8 @@ function buildElementsFromAXTree(nodes: any[]): InteractiveElement[] {
       placeholder: getProp(node, 'placeholder')?.slice(0, 40),
       pressed: pressedProp ? pressedProp.value?.value === true || pressedProp.value?.value === 'true' : undefined,
       checked: checkedProp ? checkedProp.value?.value === true || checkedProp.value?.value === 'true' : undefined,
+      filled: !!inField || undefined,
+      value: inField && !/^[•●*]+$/.test(inField) && written(node.backendDOMNodeId) ? inField.slice(0, 80) : undefined,
       backendNodeId: node.backendDOMNodeId as number,
     });
   }
@@ -435,15 +469,49 @@ async function nameBareFields(wv: Electron.WebviewTag, elements: InteractiveElem
     const f = fields.find(f => Math.abs(f.x - e.x) <= 3 && Math.abs(f.y - e.y) <= 3);
     if (!f) continue;
     e.options = f.options;
-    if (!e.text && !e.placeholder) { e.text = f.name; e.value = f.value || undefined; }
+    if (!e.text && !e.placeholder) { e.text = f.name; e.value = f.value || e.value; e.panel = !!f.value || undefined; }
   }
+}
+
+/** Acha um texto na página e rola até ele. Se ainda não apareceu, desce a página: há lista que cresce ao chegar no fim
+ *  e lista que só desenha o pedaço à vista. `end` = leu tudo. */
+export async function findTextOnPage(wv: Electron.WebviewTag, text: string, cancelled: () => boolean): Promise<{ found: string[]; end: boolean }> {
+  const run = async <T,>(code: string, none: T): Promise<T> => {
+    try { return await Promise.race([wv.executeJavaScript(code, false) as Promise<T>, new Promise<T>(r => setTimeout(() => r(none), 4000))]); } catch { return none; }
+  };
+  const look = (loose = false) => run<string[]>(inPage(findOnPage, text, loose), []);
+  const move = async (to: 'top' | 'end' | 'step' | 'stay') => {
+    const at = Date.now(), m = await run<PageMove>(inPage(movePage, to), { tall: 0, end: true, seen: [] });
+    if (to !== 'stay') await untilReady(wv, at, { max: 4000, cancelled });
+    return m;
+  };
+  const until = Date.now() + 25_000, go = () => Date.now() < until && !cancelled();
+  let found = await look(), end = false, how: 'end' | 'step' = 'end';
+  while (!found.length && !end && go()) {
+    const moved = await move(how);
+    found = await look();
+    if (found.length) break;
+    if (how === 'end' && moved.seen.length && await run(inPage(stillThere, moved.seen), 8) < moved.seen.length / 2) {
+      // O que estava à vista sumiu da página: ela só desenha o pedaço à mostra. Do começo, tela por tela.
+      how = 'step';
+      await move('top');
+      found = await look();
+      continue;
+    }
+    const now = await move('stay');
+    end = now.end && now.tall <= moved.tall;
+  }
+  return { found: found.length ? found : await look(true), end };
 }
 
 const sampleOf = (lines: string[]) => lines.join(' ').slice(0, 1200);
 
 /** Texto visível em linhas; undefined quando a página não responde (quem chama usa o jeito antigo ou desiste). */
 export async function readPageLines(wv: Electron.WebviewTag): Promise<string[] | undefined> {
-  try { const l = await wv.executeJavaScript(PAGE_TEXT); return Array.isArray(l) ? l : undefined; } catch { return undefined; }
+  return (await readPage(wv))?.lines;
+}
+async function readPage(wv: Electron.WebviewTag): Promise<{ lines: string[]; from: string } | undefined> {
+  try { const r = await wv.executeJavaScript(PAGE_TEXT); return Array.isArray(r?.lines) ? r : undefined; } catch { return undefined; }
 }
 
 async function getTextSample(wv: Electron.WebviewTag): Promise<string> {
@@ -510,6 +578,26 @@ export async function waitForSettle(
     }
     await new Promise(r => setTimeout(r, 120));
   }
+}
+
+/** Abrir um endereço e voltar assim que a página dá para usar (sem esperar anúncio e foto). Site fora do ar = erro na hora. */
+export async function openPage(wv: Electron.WebviewTag, address: string | undefined, cancelled?: () => boolean): Promise<ToolResult> {
+  if (!address) return { success: false, error: 'Missing url' };
+  const target = normalizeUrl(address), since = Date.now();
+  if (!/^https?:\/\//i.test(target)) return { success: false, error: `Blocked: the agent only navigates to http(s) pages, not "${address}".` };
+  await (window as any).electronAPI?.netSince?.((wv as any).getWebContentsId?.(), since)?.catch?.(() => null);
+  let failed = '';
+  await new Promise<void>(resolve => {
+    const end = () => { clearTimeout(limit); wv.removeEventListener('did-navigate', end); wv.removeEventListener('did-navigate-in-page', end); resolve(); };
+    const limit = setTimeout(end, 15000);
+    wv.addEventListener('did-navigate', end);
+    wv.addEventListener('did-navigate-in-page', end);
+    // ERR_ABORTED: o endereço virou download ou a página trocou no meio; não é falha.
+    wv.loadURL(target).then(end, (e: any) => { const m = String(e?.message || e).match(/ERR_[A-Z_]+/)?.[0] || ''; if (m && m !== 'ERR_ABORTED') failed = m; end(); });
+  });
+  if (failed) return { success: false, error: `The page did not open (${failed}). Check the address or use another site.` };
+  const ready = await untilReady(wv, since, { max: 9000, cancelled });
+  return { success: true, info: { url: wv.getURL(), ready } };
 }
 
 export async function executeBrowserAction(wv: Electron.WebviewTag, action: BrowserAction): Promise<ToolResult> {
