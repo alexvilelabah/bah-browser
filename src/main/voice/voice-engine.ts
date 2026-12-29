@@ -3,6 +3,7 @@
 // e, se cair, não leva o navegador junto. Nada de áudio sai do computador.
 import * as path from 'path';
 import type { VoiceFiles } from './voice-files';
+import { isUnfinished } from '../../shared/spoken-text';
 
 export type EngineFiles = VoiceFiles & { vad: string; engine: string };
 
@@ -29,6 +30,10 @@ const HIST = 30 * RATE;
 const PRE_ROLL = 0.4 * RATE;
 const hist = new Float32Array(HIST);
 let fed = 0;
+// Parou no meio da frase: este pedaço é ouvido de novo junto com o resto. Sozinho, o finzinho de uma frase
+// ("…quinze") sai errado; com o começo, sai certo. `parts` diz à tela quantos pedaços estão aí dentro.
+let half: { audio: Float32Array; end: number; parts: number } | null = null;
+const HALF_GAP = 4.5 * RATE, HALF_MAX = 25 * RATE;
 let tts: any = null;
 let ttsLang = '';
 
@@ -84,13 +89,21 @@ function hear(chunk: Float32Array) {
     const whole = new Float32Array(lead.length + seg.samples.length);
     whole.set(lead); whole.set(seg.samples, lead.length);
     const text = transcribe(whole);
-    send({ t: 'heard', text, ms: Date.now() - t0, seconds: seg.samples.length / RATE });
+    const end = seg.start + seg.samples.length;
+    let joined: string | undefined, audio = whole, parts = 1;
+    if (half && seg.start - half.end < HALF_GAP && half.audio.length + whole.length < HALF_MAX) {
+      audio = new Float32Array(half.audio.length + RATE * 0.25 + whole.length);
+      audio.set(half.audio); audio.set(whole, audio.length - whole.length);
+      joined = transcribe(audio); parts = half.parts + 1;
+    }
+    half = isUnfinished(joined ?? text) ? { audio, end, parts } : null;
+    send({ t: 'heard', text, joined, parts, ms: Date.now() - t0, seconds: seg.samples.length / RATE });
   }
 }
 
 function resetHearing() {
   pending = new Float32Array(0);
-  fed = 0;
+  fed = 0; half = null;
   if (vad) vad.reset();
   if (talking) { talking = false; send({ t: 'talking', on: false }); }
 }

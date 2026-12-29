@@ -77,7 +77,7 @@ export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserW
         else if (m.t === 'talking') { if (!deaf()) event({ kind: 'talking', on: m.on }); }
         else if (m.t === 'heard') {
           console.log(`[Voice] heard ${m.seconds.toFixed(1)}s of speech in ${m.ms}ms`);   // o texto não vai pro log
-          if (!deaf()) event({ kind: 'heard', text: m.text, lasted: m.seconds * 1000 + m.ms });
+          if (!deaf()) event({ kind: 'heard', text: m.text, joined: m.joined, parts: m.parts, lasted: m.seconds * 1000 + m.ms });
         }
         else if (m.t === 'speech') {
           if (m.ms) console.log(`[Voice] sentence ready in ${m.ms}ms`);

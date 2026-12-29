@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { ackPhrase, cleanForSpeech, detectSpokenLang, firstNameFrom, isEchoOf, isNoiseUtterance, isSpokenNo, nextWait, soundsLikeOrder, spokenDone, spokenThought, spokenTitle, toSpokenSentences, SpeechStream } from '../../src/shared/spoken-text.ts';
+import { ackPhrase, cleanForSpeech, detectSpokenLang, firstNameFrom, isEchoOf, isNoiseUtterance, isUnfinished, joinSpoken, isSpokenNo, nextWait, soundsLikeOrder, spokenDone, spokenThought, spokenTitle, toSpokenSentences, SpeechStream } from '../../src/shared/spoken-text.ts';
 
 test('idioma vem da frase; sem pista, vale o da interface', () => {
   assert.strictEqual(detectSpokenLang("Done! I created a playlist and it's playing now.", 'pt'), 'en');
@@ -116,4 +116,21 @@ test('resposta aos pedaços: fala o que já fechou e segura comando e pensamento
   assert.deepStrictEqual(run('<think>Hmm, vou ver. Pode ser.</think>Foi em 1906, em Paris.'), ['Foi em 1906, em Paris.']);
   assert.deepStrictEqual(run('Sim.'), ['Sim.']);
   assert.ok(run('Uma frase bem comprida que não acaba nunca mesmo. '.repeat(20)).join('').length < 330);
+});
+
+test('parou no meio da frase: espera o resto', () => {
+  for (const s of ['Procura um', 'Liga pra minha...', 'Me lembra de ligar para a minha, hum', 'Quero saber o preço do', 'Abre o site da Amazon e', 'Toca uma música do.', 'Eu queria,',
+    'Remind me to call my um', 'Search for a cheap mouse with', 'Find the', 'Busca un', 'Quiero escuchar la', 'Procura.', 'Abre um site para', 'Me diz quanto é 12 vezes 1.', 'Qual é a capital da?', 'What is the?', 'Cuál es la capital del?'])
+    assert.equal(isUnfinished(s), true, s);
+});
+test('frase inteira e ordem curta não esperam', () => {
+  for (const s of ['Que dia cai o Natal do ano que vem?', 'Para!', 'Para.', 'Bah, para.', 'Para, para', 'Sim', 'Não', 'Abre.', 'Quero.', 'Where are you from?', 'What is it for?', 'Turn it on.', 'Log in', 'Zoom in',
+    'Toca uma música do Tupac', 'O que é isso', 'Abre a página 1', 'What do you want to look at?', '¿Es bueno, no?', 'Vai com quem?', 'Por que?', 'Quem é', 'Essa ideia é minha.', 'É assim que é', 'Stop', 'Pausa', 'Abre o primeiro', 'Pode ser', 'Next', 'Play it'])
+    assert.equal(isUnfinished(s), false, s);
+});
+test('junta as duas metades sem o "hum" do meio', () => {
+  assert.equal(joinSpoken('Liga pra minha... hum...', 'mãe amanhã às nove.'), 'Liga pra minha mãe amanhã às nove.');
+  assert.equal(joinSpoken('Procura um.', 'Mouse sem fio'), 'Procura um Mouse sem fio');
+  assert.equal(joinSpoken('', 'Toca Nirvana.'), 'Toca Nirvana.');
+  assert.equal(joinSpoken('Procura um...', ''), 'Procura um');
 });

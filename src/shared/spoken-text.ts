@@ -226,6 +226,35 @@ export function isNoiseUtterance(text: string): boolean {
   return s.length < 2 || /^(?:(?:u+h+|u+m+|h+u*m+|m+|a+h+|e+h+|é+|hã+|ãh+)\s*)+$/u.test(s);
 }
 
+// Palavras que pedem continuação: ninguém termina um pedido em "pra", "with" ou "una". Ficam de fora as que fecham
+// frase em inglês ("turn it on", "log in"); o "é" e o "quê" têm acento e não se confundem com "e" e "que".
+const HANGING = new Set(('um uma uns umas o a os as de do da dos das em no na nos nas num numa pra pro pras pros para por pelo pela com sem e ou que se mas como quando porque sobre entre tipo então ao aos à às meu minha meus minhas seu sua ' +
+  'the an my your his their our to of at for from with and or but because about into than like um uh uhm hum hmm hm ãh ahn hã eh ' +
+  'un una unos unas el la lo los las del al en con sin y pero mi tu su cuando este').split(' '));
+
+// Destas nem uma pergunta termina: a transcrição põe "?" até em "Qual é a capital da".
+const NEVER_LAST = new Set(('um uma uns umas o a os as do da dos das na nos nas num numa pra pro pras pros pelo pela meu minha meus minhas seu sua the an my your their our un una unos unas el los las del al').split(' '));
+
+/** A pessoa parou no meio da frase ("liga pra minha… hum…")? Então vale esperar o resto antes de responder. */
+export function isUnfinished(text: string): boolean {
+  const s = String(text || '').trim().toLowerCase();
+  if (/(?:,|…|\.\.\.|-)$/.test(s)) return true;
+  if (/!$/.test(s)) return false;   // "Para!"
+  const w = s.replace(/[^\p{L}\p{N}\s,']/gu, ' ').trim().split(/\s+/), last = w[w.length - 1], before = w[w.length - 2] || '';
+  if (w.length < 2) return /^(?:procura|procure|pesquisa|pesquise|busca|search|find)$/.test(last);
+  if (last === '1') return !/^(?:n[úu]mero|p[áa]gina|parte|volume|cap[íi]tulo|epis[óo]dio|temporada|number|page|part|chapter|episode|season|es|is|é)$/.test(before);   // "hum" e "um" às vezes saem "1"
+  if (last === 'para' && (w.length < 3 || /,$|^(?:bah|para|agora|já|ya)$/.test(before))) return false;   // "Bah, para" é uma ordem
+  if (/^(?:meu|minha|meus|minhas|seu|sua)$/.test(last) && /^(?:é|são|era|foi)$/.test(before)) return false;   // "a ideia é minha"
+  return (/\?$/.test(s) ? NEVER_LAST : HANGING).has(last);   // "where are you from?" está inteira
+}
+
+/** Junta o começo da frase com o resto, sem o "hum…" e a pontuação do meio. */
+export function joinSpoken(half: string, rest: string): string {
+  const tail = (s: string) => s.replace(/[\s.,…-]+$/, '');
+  if (!half.trim() || !rest.trim()) return (half.trim() || rest.trim()).replace(/(?:\s*(?:\.\.\.|…|,))+$/, '');
+  return `${tail(tail(half).replace(/[\s,.…]+(?:h+u+m+|1|h+m+|u+h+m*|ã+h+n*|a+h+n+|h+ã+|e+h+)$/i, ''))} ${rest.trim()}`;
+}
+
 /** Letras em comum em sequência, 0 a 1: "redento" ≈ "redentor". */
 function alike(a: string, b: string): number {
   if (a === b) return 1;

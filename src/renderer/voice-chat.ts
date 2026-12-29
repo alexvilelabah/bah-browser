@@ -7,7 +7,7 @@ import { getLang } from './i18n';
 import { TabSoundWatch, type TabSoundState } from './tab-sound-watch';
 import { EchoGate, toDb } from '../shared/echo-gate';
 import { inOurLetters } from '../shared/heard-name';
-import { ackPhrase, ackPhrases, detectSpokenLang, firstNameFrom, isEchoOf, isNoiseUtterance, GOT_IT, nextWait, spokenDone, toSpokenSentences, type SpokenLang } from '../shared/spoken-text';
+import { ackPhrase, ackPhrases, detectSpokenLang, firstNameFrom, isEchoOf, isNoiseUtterance, isUnfinished, joinSpoken, GOT_IT, nextWait, spokenDone, toSpokenSentences, type SpokenLang } from '../shared/spoken-text';
 
 /** off · loading · listening (à espera) · hearing (você está falando) · speaking · tab-sound (uma aba toca som). */
 export type VoiceMood = 'off' | 'loading' | 'listening' | 'hearing' | 'speaking' | 'tab-sound' | 'building';
@@ -42,6 +42,7 @@ export function loudness(a: Float32Array): number {
   return Math.max(0, Math.min(1, (db + 50) / 38));
 }
 
+const THINKING_MS = 2500;   // parou no meio da frase: quanto espera pelo resto, além do silêncio que fecha a frase
 const EDGES = [110, 350, 1000, 2600, 6000];   // Hz: voz, vogais, brilho, sopro
 function viewer(ctx: AudioContext, size: number): AnalyserNode {
   const node = ctx.createAnalyser();
@@ -111,7 +112,7 @@ export class VoiceChat {
   }
 
   private set(m: VoiceMood) { if (m !== this.mood) { this.mood = m; this.onMood(m); } }
-  private rest() { if (this.mood !== 'off') this.set(this.speaking ? 'speaking' : this.making && !this.myWord ? 'building' : this.deaf ? 'tab-sound' : 'listening'); }
+  private rest() { if (this.mood !== 'off') this.set(this.speaking ? 'speaking' : this.half ? 'hearing' : this.making && !this.myWord ? 'building' : this.deaf ? 'tab-sound' : 'listening'); }
 
   /** Começou ou terminou uma criação na aba. */
   building(on: boolean) { if (on === this.making) return; this.making = on; this.myWord = false; if (this.mood !== 'loading' && this.mood !== 'hearing') this.rest(); }
@@ -161,6 +162,7 @@ export class VoiceChat {
   stop() {
     this.session++;
     this.waiting(false);
+    if (this.halfTimer) { clearTimeout(this.halfTimer); this.halfTimer = null; } this.half = '';
     this.cancelSpeech();
     this.offEvent?.(); this.offEvent = null;
     this.stream?.getTracks().forEach(t => t.stop()); this.stream = null;
@@ -212,23 +214,51 @@ export class VoiceChat {
     if (this.mood === 'off' || this.mood === 'loading') { if (e.kind === 'tab-sound' && this.mood === 'loading') this.tabs(e); return; }
     if (e.kind === 'tab-sound') { this.tabs(e); this.rest(); }
     else if (e.kind === 'ask-program') { this.waiting(false); this.say('⚠️ Download question'); }
-    else if (e.kind === 'talking') { if (e.on && !this.speaking) this.set('hearing'); else { if (this.mood === 'hearing') this.verdictBy = Date.now() + 1500; this.rest(); } }
+    else if (e.kind === 'talking') { if (this.half) this.hold('', e.on); if (e.on && !this.speaking) this.set('hearing'); else { if (this.mood === 'hearing') this.verdictBy = Date.now() + 1500; this.rest(); } }
     else if (e.kind === 'heard') {
       this.verdictBy = 0;
       this.rest();
       const text = inOurLetters(String(e.text || '')).trim();
       const began = Date.now() - (Number(e.lasted) || 0) - 700;   // 700 = o silêncio que fecha a frase
       // Eco só no rabo da fala. Depois disso, repetir as palavras dele é RESPOSTA ("o peso ou a história?" "a história").
-      if (isNoiseUtterance(text) || (began < this.echoUntil && isEchoOf(text, this.recentlySaid()))) return;
+      if (isNoiseUtterance(text)) { if (this.half) { this.halfParts++; this.hold(''); } return; }   // "hum…" no meio da frase: ainda está pensando
+      if (began < this.echoUntil && isEchoOf(text, this.recentlySaid())) return;
       if (await this.fromTab(text, Number(e.lasted) || 0)) return;
       if (this.mood as VoiceMood === 'off') return;
-      this.cancelSpeech();   // a pessoa seguiu em frente: o que ele ia dizer fica só escrito
-      const lang = detectSpokenLang(text, this.lang);
-      const changed = lang !== this.lang;
-      this.lang = lang;
-      this.onHeard(text);
-      if (changed) this.warmAcks();   // depois: o "já vou" deste pedido passa na frente
+      // As duas metades ouvidas juntas valem mais que a soma, desde que sejam exatamente os pedaços aceitos aqui
+      // (um pedaço da música descartado acima não pode voltar de carona).
+      const whole = this.half && e.joined && e.parts === this.halfParts + 1 ? inOurLetters(String(e.joined)).trim() : '';
+      if (whole) this.half = '';
+      this.halfParts = this.half || whole ? this.halfParts + 1 : 1;
+      const said = whole || text;
+      if (isUnfinished(said)) this.hold(said); else this.take(said);
     }
+  }
+
+  // Parou no meio da frase: guarda o começo e espera o resto. Se a pessoa não continuar, vai o que ela disse.
+  private half = '';
+  private halfParts = 0;
+  private halfTimer: ReturnType<typeof setTimeout> | null = null;
+  private hold(text: string, talking = false) {
+    this.half = joinSpoken(this.half, text);
+    if (this.halfTimer) clearTimeout(this.halfTimer);
+    this.halfTimer = setTimeout(() => { this.halfTimer = null; this.take(''); }, talking ? 30000 : THINKING_MS);   // voltou a falar: a conta só recomeça quando calar
+    if (!talking) this.rest();
+  }
+
+  /** A frase está inteira: junta com o começo guardado e entrega. */
+  private take(rest: string) {
+    if (this.halfTimer) { clearTimeout(this.halfTimer); this.halfTimer = null; }
+    const text = joinSpoken(this.half, rest);
+    this.half = '';
+    if (!text) return;
+    this.rest();
+    this.cancelSpeech();   // a pessoa seguiu em frente: o que ele ia dizer fica só escrito
+    const lang = detectSpokenLang(text, this.lang);
+    const changed = lang !== this.lang;
+    this.lang = lang;
+    this.onHeard(text);
+    if (changed) this.warmAcks();   // depois: o "já vou" deste pedido passa na frente
   }
 
   /** Deixa os "já vou" prontos no idioma da conversa: precisam sair na hora. */
