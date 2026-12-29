@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { siteOrder } from '../../src/shared/site-order.ts';
+import { politeOrder, siteOrder } from '../../src/shared/site-order.ts';
 import { onlyThisProduct, sameProduct } from '../../src/shared/price-match.ts';
 
 const SITES = ['youtube', 'google', 'wikipedia', 'mercado livre', 'gmail', 'amazon', 'reddit', 'github'];
@@ -39,4 +39,12 @@ test('comparar preço: só o produto pedido', () => {
   assert.ok(sameProduct('Smart TV 50" 4K Samsung', 'tv 50 polegadas samsung') === false);
   assert.ok(sameProduct('Capinha para iPhone 17', 'capinha iphone 17'));
   assert.equal(onlyThisProduct([{ title: 'a' }, { title: 'b' }], 'geladeira').length, 2);
+});
+
+test('"Você pode abrir o YouTube para mim?" é um pedido, não uma busca por "Você pode"', () => {
+  for (const m of ['Você pode abrir o YouTube para mim?', 'Olá, tu consegue abrir o YouTube?', 'Can you open YouTube for me?', 'could you please open youtube?', '¿Puedes abrir YouTube?'.replace('¿', '')])
+    assert.equal(ask(m)?.kind, 'open', m);
+  assert.deepEqual(ask('Você pode procurar tênis de corrida no Mercado Livre?'), { kind: 'search', site: 'Mercado Livre', what: 'tênis de corrida' });
+  for (const m of ['O que é o YouTube?', 'Como abrir o YouTube?', 'Pode me dizer o que é o YouTube?', 'Você pode abrir o YouTube e me dizer o primeiro vídeo?']) assert.notEqual(ask(m)?.kind, 'open', m);
+  assert.equal(politeOrder('Quem pode votar?'), 'Quem pode votar?');
 });
