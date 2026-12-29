@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setWorking: (on: boolean) => ipcRenderer.send('window:working', on),
   maximize: () => ipcRenderer.invoke('window:maximize'),
   close: () => ipcRenderer.invoke('window:close'),
+  // Só no Mac: entrou ou saiu da tela cheia.
+  onWindowFull: (cb: (on: boolean) => void) => {
+    const listener = (_e: any, on: boolean) => cb(on === true);
+    ipcRenderer.on('window:full', listener);
+    return () => ipcRenderer.removeListener('window:full', listener);
+  },
   // Continuar de onde parou: antes de fechar a janela, o main pede pra tela gravar as abas e
   // espera o "gravei"; a tela pede pra mandar o localStorage pro disco quando a sessão muda.
   onSaveSessionNow: (cb: () => void) => {

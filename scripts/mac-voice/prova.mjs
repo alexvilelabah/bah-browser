@@ -38,7 +38,7 @@ http.createServer((req, res) => {
 }).listen(AI, '127.0.0.1');
 
 const log = fs.createWriteStream(path.join(OUT, 'bah.log')); let said = '';
-const app = spawn(APP, [...EXTRA, `--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`], { env: { ...process.env, BAH_VOICE_MAC: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+const app = spawn(APP, [...EXTRA, `--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`], { stdio: ['ignore', 'pipe', 'pipe'] });
 for (const s of [app.stdout, app.stderr]) s.on('data', d => { said += d; log.write(d); });
 let gone = null; app.on('exit', (c, s) => { gone = `${c ?? s}`; });
 
@@ -78,6 +78,20 @@ try {
     for (let i = 0; i < 1500 && !setup.installed && setup.job?.state !== 'error'; i++) { await wait(1000); setup = JSON.parse(await u.js(`window.electronAPI.voiceSetup().then(JSON.stringify)`)); }
   }
   check('baixou e instalou', setup.installed, `${Math.round((Date.now() - t0) / 1000)} s${setup.job ? ' ' + JSON.stringify(setup.job) : ''}`);
+
+  // Os botões da janela: no Mac são os três coloridos, à esquerda, sem cobrir a aba e sem os do Windows repetidos.
+  await u.js(`[...document.querySelectorAll('button')].filter(b=>/Começar a usar/.test(b.innerText)).forEach(b=>b.click())`);
+  for (let i = 0; i < 3; i++) { await u.js(`document.querySelector('.new-tab-btn, .tab-new, [data-testid=new-tab]')?.click()`); await wait(500); }
+  const bar = JSON.parse(await u.js(`JSON.stringify({left:Math.round(document.querySelector('.tab-bar').getBoundingClientRect().left),tabs:document.querySelectorAll('.tab').length,win:!!document.querySelector('.window-controls')})`));
+  const mac = process.platform === 'darwin';
+  check('botões da janela sem cobrir a aba', mac ? bar.left >= 74 && !bar.win : bar.left < 10 && bar.win, JSON.stringify(bar));
+  await wait(1500); screen('botoes');
+  if (mac) {
+    await u.js(`document.documentElement.requestFullscreen()`); await wait(4000); screen('tela-cheia');
+    check('tela cheia: as abas usam o canto', +(await u.js(`document.querySelector('.tab-bar').getBoundingClientRect().left`)) < 10);
+    await u.js(`document.exitFullscreen()`); await wait(4000); screen('voltou-da-tela-cheia');
+    check('saiu da tela cheia: o espaço volta', +(await u.js(`document.querySelector('.tab-bar').getBoundingClientRect().left`)) >= 74);
+  }
 
   // 2. O microfone de verdade: aqui não há ninguém para clicar em "Permitir", mas dá para ver o que o sistema faz.
   const real = u.js(`Promise.race([navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return 'abriu'},e=>e.name+': '+e.message),new Promise(r=>setTimeout(()=>r('sem resposta em 8 s'),8000))])`);

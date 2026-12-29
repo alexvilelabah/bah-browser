@@ -20,6 +20,7 @@ import { isForeign, isSpokenNo, soundsLikeOrder, spokenDone, spokenThought, type
 import type { Heard } from '../../shared/for-me';
 import { parseRepeatIntent } from '../macros';
 import { fmtUsd } from '../pricing';
+import { IS_MAC } from '../platform';
 
 export interface StepRecord {
   step: number;
@@ -330,6 +331,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   const [inviteAsked, setInviteAsked] = useState(false);   // a pessoa pediu pelo botão, ou acabou de baixar
   const voiceRef = useRef<VoiceChat | null>(null);
   const heardRef = useRef<(text: string) => void>(() => {});
+  const voiceFailedRef = useRef<(err: any) => void>(() => {});
   const translateRef = useRef(onTranslate); translateRef.current = onTranslate;
   const wordsFrom = useCallback((show: (s: Spoken) => void) => {
     const v = voiceRef.current;
@@ -349,7 +351,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     };
     void eapi?.voiceSetup?.().then(learn).catch(() => {});
     const offSetup = eapi?.onVoiceEvent?.((e: any) => { if (e?.kind === 'setup') learn(e.setup); });
-    const v = new VoiceChat(txt => heardRef.current(txt), m => setVoiceMood(m), err => push({ kind: 'error', text: `Voice: ${err}` }));
+    const v = new VoiceChat(txt => heardRef.current(txt), m => setVoiceMood(m), err => voiceFailedRef.current(err));
     v.translate = (text, lang) => translateRef.current?.(text, lang) ?? Promise.resolve('');
     voiceRef.current = v;
     return () => { alive = false; offSetup?.(); if (v.mood !== 'off') v.stop(); };
@@ -1030,8 +1032,10 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
 
   const voiceFailed = (err: any) => {
     const m = String(err?.message || err);
-    push({ kind: 'error', text: m === 'NO_AUDIO' ? t('composer.noAudio') : m === 'TIMEOUT' ? t('composer.voiceTimeout') : `Voice: ${m}` });
+    const refused = IS_MAC && /permission denied|not ?allowed/i.test(m);   // a pessoa disse não na janelinha do Mac: só nos Ajustes volta atrás
+    push({ kind: 'error', text: m === 'NO_AUDIO' ? t('composer.noAudio') : m === 'TIMEOUT' ? t('composer.voiceTimeout') : refused ? t('voice.macMic') : `Voice: ${m}` });
   };
+  voiceFailedRef.current = voiceFailed;
   const startDictation = async () => {
     if (dictationRef.current) return;   // o microfone ainda está abrindo
     const before = typedRef.current = input;
