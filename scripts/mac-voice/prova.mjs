@@ -43,7 +43,7 @@ const args = [...EXTRA, `--user-data-dir=${PROFILE}`, `--remote-debugging-port=$
 // (microfone) seria este terminal, e não o Bah.
 const bundle = APP.endsWith('.app'), mac = process.platform === 'darwin';
 let app = null, gone = null, times = 0, appLog = '';
-function launch(byMac = bundle) {
+function launch(byMac) {
   gone = null;
   if (byMac) {
     appLog = path.join(OUT, `app-${++times}.log`); fs.writeFileSync(appLog, '');
@@ -62,33 +62,25 @@ async function quit() {
   old?.kill(); await wait(1500);
   if (appLog) { said += fs.readFileSync(appLog, 'utf8'); appLog = ''; }
 }
-/** Responde a janelinha do microfone do macOS, como a pessoa faria. Só existe nesta máquina de teste, que é apagada no fim. */
+/** Responde a janelinha do microfone do macOS, como a pessoa faria: clica no lugar do botão (os nomes não aparecem
+ *  para a acessibilidade). Só existe nesta máquina de teste, que é apagada no fim. */
 async function answerMac(yes) {
-  const script = `tell application "System Events"
-    set seen to ""
-    repeat 15 times
-      repeat with p in (every process whose name is "UserNotificationCenter")
-        repeat with w in windows of p
-          set seen to seen & "[janela]"
-          repeat with e in (entire contents of w)
-            try
-              if class of e is button then
-                set n to (name of e) as text
-                set seen to seen & n & "|"
-                if n is in {${yes ? '"Allow", "OK"' : '"Don’t Allow", "Don\'t Allow"'}} then
-                  click e
-                  return "respondi " & n
-                end if
-              end if
-            end try
-          end repeat
-        end repeat
-      end repeat
-      delay 0.6
-    end repeat
-    return "não achei: " & seen
-  end tell`;
-  try { return execFileSync('/usr/bin/osascript', ['-e', script], { timeout: 60000 }).toString().trim(); } catch (e) { return 'erro: ' + String(e.stderr || e.message).slice(0, 300); }
+  const osa = (script, js) => { try { return execFileSync('/usr/bin/osascript', [...(js ? ['-l', 'JavaScript'] : []), '-e', script], { timeout: 40000 }).toString().trim(); } catch (e) { return 'erro: ' + String(e.stderr || e.message).slice(0, 300); } };
+  const where = () => osa(`tell application "System Events" to tell process "UserNotificationCenter"
+    if (count of windows) is 0 then return ""
+    set {x, y} to position of window 1
+    set {w, h} to size of window 1
+    return "" & x & "," & y & "," & w & "," & h
+  end tell`);
+  let at = '';
+  for (let i = 0; i < 20 && !/^\d/.test(at); i++) { at = where(); if (!/^\d/.test(at)) await wait(700); }
+  if (!/^\d/.test(at)) return `sem janelinha (${at})`;
+  const [x, y, w, h] = at.split(',').map(Number);
+  const px = Math.round(x + w * (yes ? 0.73 : 0.27)), py = Math.round(y + h - 24);
+  const moved = osa(`ObjC.import('CoreGraphics'); const p={x:${px},y:${py}}; for (const t of [$.kCGEventMouseMoved,$.kCGEventLeftMouseDown,$.kCGEventLeftMouseUp]) { $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), t, p, $.kCGMouseButtonLeft)); delay(0.15); } 'ok'`, true);
+  await wait(1200);
+  const left = where();
+  return /^\d/.test(left) ? `clicou em ${px},${py} e a janelinha ${at} continua (${moved})` : `respondi em ${px},${py}`;
 }
 /** O que o macOS decidiu sobre o microfone. */
 const tcc = name => fs.writeFileSync(path.join(OUT, name), sh(`ps ax | grep -i "[N]otificationCenter\\|[t]ccd"; /usr/bin/log show --last 2m --style compact --info --predicate 'subsystem == "com.apple.TCC" AND (eventMessage CONTAINS[c] "vilelalab" OR eventMessage CONTAINS[c] "prompt" OR eventMessage CONTAINS[c] "kTCCServiceMicrophone")' | tail -400`, 90000));
@@ -115,7 +107,8 @@ async function connect() {
 const screen = n => { if (process.platform === 'darwin') try { execFileSync('/usr/sbin/screencapture', ['-x', path.join(OUT, `${n}.png`)], { timeout: 15000 }); } catch (e) { console.log('sem foto da tela:', e.message.slice(0, 120)); } };
 const wav = (b64, rate) => { const d = Buffer.from(b64, 'base64'), h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + d.length, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(d.length, 40); return Buffer.concat([h, d]); };
 
-launch();
+if (mac) console.log('som deste Mac, sem o Bah: 2,4 s de áudio tocados em', sh(`s=$(date +%s); perl -e 'alarm 20; exec @ARGV' /usr/bin/afplay "${path.join(HERE, 'pergunta.wav')}"; echo "$(( $(date +%s) - s )) s (saída $?)"`));
+launch(false);
 try {
   let u = await connect();
   await u.js(`localStorage.setItem('localSettings', ${JSON.stringify(JSON.stringify({ enabled: true, provider: 'openai-compatible', baseUrl: `http://127.0.0.1:${AI}/v1`, model: 'prova', authKey: '' }))}); localStorage.setItem('uiLang','pt'); location.reload()`);
@@ -145,68 +138,71 @@ try {
     check('saiu da tela cheia: o espaço volta', +(await u.js(`document.querySelector('.tab-bar').getBoundingClientRect().left`)) >= 74);
   }
 
-  // 2. O microfone de verdade, pelo botão da voz: o macOS pergunta; primeiro a pessoa diz não, depois diz sim.
   const mood = () => u.js(`(document.querySelector('.voice-stage .voice-orb')||{className:'desligada'}).className`);
   const until = async (ok, s) => { const t = Date.now(); for (let v; Date.now() - t < s * 1000; await wait(300)) { v = await ok(); if (v) return ((Date.now() - t) / 1000).toFixed(1); } return null; };
   const press = () => u.js(`document.querySelector('[data-testid=voice-chat]').click()`);
-  let byMac = bundle;
-  if (bundle) {
-    await press(); await wait(3000); screen('pergunta-do-mac');
-    tcc('macos-microfone.log');
-    const no = await answerMac(false); console.log('disse não:', no);
-    const told = () => u.js(`(document.body.innerText.match(/[^\\n]*(?:usar o microfone|Permission denied)[^\\n]*/)||[''])[0]`);
-    const took = await until(told, 20);
-    check('disse não ao microfone: explica o que fazer', /Ajustes do Sistema/.test(await told()), `${took} s: ${await told()}`);
-    await wait(500); screen('disse-nao');
-    byMac = /respondi/.test(no);
-    await quit();
-    try { console.log(execFileSync('/usr/bin/tccutil', ['reset', 'Microphone', 'com.vilelalab.bah']).toString().trim()); } catch (e) { console.log('tccutil:', e.message.slice(0, 160)); }
-    if (!byMac) console.log('sem conseguir responder a janelinha: a conversa vai aberta pelo terminal, que já tem a permissão');
-    launch(byMac); u = await connect(); await wait(5000);
-    if (byMac) {
-      await press(); await wait(3000);
-      console.log('disse sim:', await answerMac(true)); tcc('macos-microfone-2.log');
-      const on = await until(async () => /listening/.test(await mood()), 60);
-      check('disse sim ao microfone: a voz liga com o microfone de verdade', !!on, `${on} s`);
-      await wait(1000); screen('disse-sim');
-      await u.js(`document.querySelector('[data-testid=voice-stage-off]')?.click()`); await wait(1000);
-    }
-  } else console.log('microfone de verdade:', await u.js(`Promise.race([navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return 'abriu'},e=>e.name+': '+e.message),new Promise(r=>setTimeout(()=>r('sem resposta em 8 s'),8000))])`));
-
-  // 3. A conversa, com a frase gravada no lugar do microfone.
+  const off = () => u.js(`(async()=>{document.querySelector('[data-testid=voice-stage-off]')?.click();await new Promise(r=>setTimeout(r,800));return !document.querySelector('[data-testid=voice-stage]')})()`);
+  const PHRASES = [['pergunta.wav', /capital da austr[aá]lia/i], ['conta.wav', /(?:2|dois) (?:mais|\+) (?:2|dois)/i]];
+  /** Uma conversa inteira, com frases gravadas no lugar do microfone. */
+  const talk = async (tag, n0, phrases) => {
   await u.js(`(async()=>{const c=new AudioContext(),mic=c.createGain();await c.resume();
     const hb=c.createBuffer(1,c.sampleRate*2,c.sampleRate),d=hb.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*0.0012;const h=c.createBufferSource();h.buffer=hb;h.loop=true;h.connect(mic);h.start();
     window.__out=[];const st=AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start=function(...a){if(!this.__mine&&this.buffer&&this.buffer.sampleRate===24000&&this.buffer.duration>.3){const x=this.buffer.getChannelData(0),b=new Uint8Array(x.length*2),v=new DataView(b.buffer);for(let i=0;i<x.length;i++)v.setInt16(i*2,Math.max(-1,Math.min(1,x[i]))*32000,true);let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));window.__out.push(btoa(s))}return st.apply(this,a)};
     navigator.mediaDevices.getUserMedia=async()=>{const o=c.createMediaStreamDestination();mic.connect(o);return o.stream};
     window.__say=async f=>{const b=await c.decodeAudioData(await (await fetch('http://127.0.0.1:${AI}/wav/'+f)).arrayBuffer());const s=c.createBufferSource();s.__mine=1;s.buffer=b;s.connect(mic);s.start();return b.duration};return c.state})()`);
-  await u.js(`document.querySelector('[data-testid=voice-chat]').click()`);
-  const t1 = Date.now(); let on = false;
-  for (let i = 0; i < 150 && !on; i++) { await wait(400); on = await u.js(`!!document.querySelector('.voice-orb.listening')`); }
-  check('a voz liga', on, `${((Date.now() - t1) / 1000).toFixed(1)} s`);
-  console.log('quadros por segundo:', await u.js(`new Promise(r=>{let n=0;const t=performance.now(),f=()=>{n++;performance.now()-t<2000?requestAnimationFrame(f):r(Math.round(n/2))};requestAnimationFrame(f);setTimeout(()=>r('parado: '+n+' em 4 s'),4000)})`), await u.js('document.visibilityState'));
-  await u.shot('1-ouvindo');
+  await press();
+  const on = await until(async () => /listening/.test(await mood()), 60);
+  check(`${tag}a voz liga`, !!on, `${on} s`);
+  console.log('quadros por segundo:', await u.js(`new Promise(r=>{let n=0;const t=performance.now(),f=()=>{n++;performance.now()-t<2000?requestAnimationFrame(f):r(Math.round(n/2))};requestAnimationFrame(f);setTimeout(()=>r('parado: '+n+' em 4 s'),4000)})`));
+  await u.shot(`${n0}-ouvindo`);
   const words = by => u.js(`[...document.querySelectorAll('[data-testid=voice-words-${by}] p:not(.leaving)')].map(p=>p.innerText).join(' / ')`);
-  for (const [file, expect] of [['pergunta.wav', /capital da austr[aá]lia/i], ['conta.wav', /(?:2|dois) (?:mais|\+) (?:2|dois)/i]]) {
+  for (const [file, expect] of phrases) {
     const before = +await u.js('window.__out.length'); let mine = '', live = 0, bah = '', shots = 0, quiet = 0, n = before;
     await u.js(`window.__say('${file}')`);
     for (let i = 0; i < 200; i++) {
       await wait(150);
       const m = await words('me'), b = await words('bah');
-      if (m && m !== mine) { mine = m; live++; if (live === 3) await u.shot(`2-falando-${file}`); }
-      if (b && b !== bah) { bah = b; if (!shots++) { await wait(700); await u.shot(`3-respondendo-${file}`); } }
+      if (m && m !== mine) { mine = m; live++; if (live === 3) await u.shot(`${n0}-falando-${file}`); }
+      if (b && b !== bah) { bah = b; if (!shots++) { await wait(700); await u.shot(`${n0}-respondendo-${file}`); } }
       const k = +await u.js('window.__out.length'); if (k !== n) { n = k; quiet = 0; } else if (++quiet > 40 && k > before) break;
     }
-    check(`${file}: entendeu a frase`, expect.test(mine), mine);
-    check(`${file}: as palavras foram aparecendo`, live > 1, `${live} mudanças`);
+    check(`${tag}${file}: entendeu a frase`, expect.test(mine), mine);
+    check(`${tag}${file}: as palavras foram aparecendo`, live > 1, `${live} mudanças`);
     const out = JSON.parse(await u.js(`JSON.stringify(window.__out.slice(${before}))`));
-    out.forEach((b, i) => fs.writeFileSync(path.join(OUT, `falou-${file.replace('.wav', '')}-${i}.wav`), wav(b, 24000)));
+    out.forEach((b, i) => fs.writeFileSync(path.join(OUT, `falou-${n0}-${file.replace('.wav', '')}-${i}.wav`), wav(b, 24000)));
     // Ouve o que ele mesmo falou, com o mesmo ouvido: som mudo ou chiado não passa.
     const heard = await u.js(`(async()=>{let all='';for(const b of window.__out.slice(${before})){const r=atob(b),n=r.length/2,v=new DataView(Uint8Array.from(r,c=>c.charCodeAt(0)).buffer),o=new OfflineAudioContext(1,Math.ceil(n*16000/24000),16000),bf=o.createBuffer(1,n,24000),d=bf.getChannelData(0);for(let i=0;i<n;i++)d[i]=v.getInt16(i*2,true)/32000;const s=o.createBufferSource();s.__mine=1;s.buffer=bf;s.connect(o.destination);s.start();const y=await o.startRendering();const t=await window.electronAPI.voiceWrite(y.getChannelData(0));all+=' '+(t?.text||t?.error||'?')}return all.trim()})()`);
-    check(`${file}: falou e dá para entender`, /camberra|canberra/i.test(heard), `${out.length} frases: ${heard}`);
+    check(`${tag}${file}: falou e dá para entender`, /camberra|canberra/i.test(heard), `${out.length} frases: ${heard}`);
   }
-  await u.shot('4-fim'); screen('tela-inteira');
-  check('desliga', await u.js(`(async()=>{document.querySelector('[data-testid=voice-stage-off]').click();await new Promise(r=>setTimeout(r,800));return !document.querySelector('[data-testid=voice-stage]')})()`));
+  screen(`${n0}-tela-inteira`);
+  check(`${tag}desliga`, await off());
+  };
+
+  // 2. A conversa, com a permissão do microfone já dada.
+  await talk('', 2, PHRASES);
+  if (!bundle) console.log('microfone de verdade:', await u.js(`Promise.race([navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());return 'abriu'},e=>e.name+': '+e.message),new Promise(r=>setTimeout(()=>r('sem resposta em 8 s'),8000))])`));
+
+  // 3. Aberto pelo macOS, como a pessoa abre: ele pergunta do microfone. Primeiro ela diz não, depois diz sim.
+  if (bundle) {
+    const reset = () => console.log(sh('/usr/bin/tccutil reset Microphone com.vilelalab.bah'));
+    const open = async () => { await quit(); reset(); launch(true); u = await connect(); await wait(5000); await press(); await wait(3500); };
+    await open(); screen('5-pergunta-do-mac'); tcc('macos-microfone.log');
+    const no = await answerMac(false); console.log('disse não:', no);
+    const told = () => u.js(`(document.body.innerText.match(/[^\\n]*(?:usar o microfone|Permission denied)[^\\n]*/)||[''])[0]`);
+    const took = await until(told, 15);
+    check('disse não ao microfone: explica o que fazer', /Ajustes do Sistema/.test(await told()), `${took} s: ${await told()}`);
+    await wait(500); screen('5-disse-nao');
+    if (/respondi/.test(no)) {
+      await open();
+      console.log('disse sim:', await answerMac(true));
+      const on = await until(async () => /listening/.test(await mood()), 60);
+      check('disse sim ao microfone: a voz liga com o microfone de verdade', !!on, `${on} s`);
+      await wait(1000); screen('6-disse-sim');
+      check('desliga o microfone de verdade', await off());
+      await talk('depois do sim, ', 7, PHRASES.slice(0, 1));
+    }
+  }
 
 } catch (e) { check('chegou até o fim', false, String(e?.stack || e).slice(0, 500)); screen('erro'); }
 await quit();
