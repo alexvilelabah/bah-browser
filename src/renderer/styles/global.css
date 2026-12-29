@@ -1897,20 +1897,20 @@ body {
 /* Só a voz: o painel inteiro escuro, com a esfera no meio (VoiceStage). */
 .agent-side-panel-host .voice-stage {
   position:absolute; inset:0; z-index:60; display:flex; flex-direction:column; align-items:center; justify-content:center;
-  container-type:inline-size; background:#050505; border-radius:inherit; animation:stageIn .35s var(--ease);
+  container-type:size; background:#050505; border-radius:inherit; animation:stageIn .35s var(--ease);
 }
 .agent-side-panel-host .voice-stage .voice-orb { animation:none; margin:auto; width:100%; flex-direction:column-reverse; transform:translateY(-14px); }
-.agent-side-panel-host .voice-stage .voice-orb canvas { width:min(100%, 400px) !important; height:auto !important; aspect-ratio:1; }
+.agent-side-panel-host .voice-stage .voice-orb canvas { width:min(100cqw, 400px, 56cqh) !important; height:auto !important; aspect-ratio:1; }
 .agent-side-panel-host .voice-stage .voice-orb:hover:not(:disabled) canvas { transform:none; }
-/* A palavra fica logo acima da esfera; o canvas tem folga para o brilho, daí a margem negativa. */
-.agent-side-panel-host .voice-stage .voice-orb-label { font-size:15px; letter-spacing:.02em; margin:0 0 -28px; color:#7fb8a2; transition:color .3s; z-index:1; }
-.agent-side-panel-host .voice-stage .voice-orb.thinking .voice-orb-label { color:#a9efd0; animation:orbThink 1.8s ease-in-out infinite; }
-.agent-side-panel-host .voice-stage .voice-orb.tab-sound .voice-orb-label, .agent-side-panel-host .voice-stage .voice-orb.building .voice-orb-label { color:#6f8a80; }
-.agent-side-panel-host .voice-stage.telling .voice-orb-label { opacity:0; }
+/* O estado ("Pensando…", "Toque para interromper") fica embaixo, junto dos botões: em volta do anel é o lugar das palavras. */
+.agent-side-panel-host .voice-stage .voice-orb-label { display:none; }
+.agent-side-panel-host .voice-stage-state { position:absolute; bottom:58px; left:0; right:0; text-align:center; font-size:12.5px; letter-spacing:.02em; color:#5f8a79; pointer-events:none; }
+.agent-side-panel-host .voice-stage-state.thinking { color:#8fd3b6; animation:orbThink 1.8s ease-in-out infinite; }
+.agent-side-panel-host .voice-stage-state.tab-sound, .agent-side-panel-host .voice-stage-state.building { color:#7d968c; }
 /* As palavras (VoiceWords): em cima o que o Bah diz, embaixo o que a pessoa fala. Mesma luz do anel: branco, com pouca névoa. */
 .agent-side-panel-host .voice-words { position:absolute; left:0; right:0; display:grid; justify-items:center; padding:0 26px; text-align:center; pointer-events:none; }
-.agent-side-panel-host .voice-words.bah { top:34px; bottom:calc(50% + min(50cqw, 200px) - 14px); align-items:end; }
-.agent-side-panel-host .voice-words.me { top:calc(50% + min(50cqw, 200px) - 40px); bottom:64px; align-items:start; }
+.agent-side-panel-host .voice-words.bah { top:34px; bottom:calc(50% + min(100cqw, 400px, 56cqh) * .465); align-items:end; }
+.agent-side-panel-host .voice-words.me { top:calc(50% + min(100cqw, 400px, 56cqh) * .4); bottom:82px; align-items:start; }
 .agent-side-panel-host .voice-words p {
   grid-area:1/1; margin:0; max-width:520px; text-wrap:balance; font-family:'Segoe UI Variable Display','SF Pro Display','Inter',system-ui,sans-serif;
   font-size:23px; line-height:1.32; font-weight:350; letter-spacing:-.005em; color:#f4fffa; text-shadow:0 0 5px rgba(214,255,238,.5), 0 0 16px rgba(110,231,183,.34);

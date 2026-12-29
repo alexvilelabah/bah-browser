@@ -9,10 +9,12 @@ export default function VoiceStage({ mood, level, spectrum, words, onTap, onStop
 }) {
   const { bah, me } = useSpoken(words);
   return (
-    <div className={`voice-stage${bah.length ? ' telling' : ''}`} data-testid="voice-stage">
+    <div className="voice-stage" data-testid="voice-stage">
       <VoiceWords by="bah" pages={bah} />
       <VoiceOrb big mood={mood} level={level} spectrum={spectrum} label={t(`orb.${mood}`)} onClick={onTap} />
       <VoiceWords by="me" pages={me} />
+      {/* Que está ouvindo, o anel e as palavras já mostram. */}
+      {mood !== 'listening' && mood !== 'hearing' && <div className={`voice-stage-state ${mood}`} aria-hidden="true">{t(`orb.${mood}`)}</div>}
       <div className="voice-stage-row">
         <button type="button" data-testid="voice-stage-chat" onClick={onChat}>{t('stage.chat')}</button>
         {onStop && <button type="button" data-testid="voice-stage-stop" onClick={onStop}>{t('stage.stop')}</button>}
