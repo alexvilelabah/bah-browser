@@ -198,10 +198,13 @@ export class VoiceChat {
   private async tabSaid(text: string, lasted: number): Promise<boolean> {
     if (!this.tabSound) return false;
     const end = Date.now() - 700, share = this.tabState === 'cut' ? this.tabWatch.ownShare(end - lasted - 200, end) : 1;
-    if (share < 0.1) return true;   // quase tudo o que chegou era da aba: ninguém falou perto do microfone
+    // Quase tudo o que chegou era da aba: ninguém falou. (Quem fala bem mais baixo que a música ainda dá uns 0,12.)
+    if (share < 0.04) { console.debug(`[Voice] ignored: only the tab, ${share.toFixed(3)}`); return true; }
     const r = await api().voiceWrite(this.tabWatch.lastTab(Math.min(29000, lasted + 2500))).catch(() => null);
     if (!r?.ok) return this.tabState !== 'clear';   // sem conferir não passa: som de página não manda na IA
-    return !!r.text && isEchoOf(text, r.text);
+    const same = !!r.text && isEchoOf(text, r.text);
+    if (same) console.debug(`[Voice] ignored: the tab said it, ${share.toFixed(3)}`);
+    return same;
   }
 
   private async event(e: any) {

@@ -1061,7 +1061,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
       if (!pendingConfirm && onForMe) {
         const last = (...kinds: string[]) => { const f = [...feed].reverse().find(x => kinds.includes(x.kind)); return f && 'text' in f ? f.text : undefined; };
         const mine = await onForMe({ text, busy: loading, lastAsk: last('chat-user', 'task'), lastReply: last('chat-assistant', 'report'), quietFor: v?.quietFor }, !!v?.tabOnSpeakers).catch(() => !v?.tabOnSpeakers);
-        if (!mine) return;
+        if (!mine) { console.debug('[Voice] ignored: not for Bah'); return; }
       }
       if (voiceOn()) takeHeardRef.current(text);
     });
