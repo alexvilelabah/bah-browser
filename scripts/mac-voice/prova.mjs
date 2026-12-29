@@ -38,7 +38,13 @@ http.createServer((req, res) => {
 }).listen(AI, '127.0.0.1');
 
 const log = fs.createWriteStream(path.join(OUT, 'bah.log')); let said = '';
-const app = spawn(APP, [...EXTRA, `--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+const args = [...EXTRA, `--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`];
+// Um .app abre pelo próprio macOS, como no clique da pessoa: aberto direto daqui, quem responderia pelas permissões
+// (microfone) seria este terminal, e não o Bah.
+const bundle = APP.endsWith('.app'), appLog = path.join(OUT, 'app.log');
+if (bundle) fs.writeFileSync(appLog, '');
+const app = bundle ? spawn('/usr/bin/open', ['-W', '-n', '-a', APP, '--stdout', appLog, '--stderr', appLog, '--args', ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+  : spawn(APP, args, { stdio: ['ignore', 'pipe', 'pipe'] });
 for (const s of [app.stdout, app.stderr]) s.on('data', d => { said += d; log.write(d); });
 let gone = null; app.on('exit', (c, s) => { gone = `${c ?? s}`; });
 
@@ -132,8 +138,17 @@ try {
   }
   await u.shot('4-fim'); screen('tela-inteira');
   check('desliga', await u.js(`(async()=>{document.querySelector('[data-testid=voice-stage-off]').click();await new Promise(r=>setTimeout(r,800));return !document.querySelector('[data-testid=voice-stage]')})()`));
+
+  // 4. A pessoa disse "não" na pergunta do microfone: o Bah explica onde ligar.
+  await u.js(`navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException('Permission denied','NotAllowedError'));document.querySelector('[data-testid=voice-chat]').click()`);
+  await wait(1500);
+  const told = await u.js(`document.body.innerText.match(/[^\\n]*(?:usar o microfone|Permission denied)[^\\n]*/)?.[0]||''`);
+  check('sem permissão, explica o que fazer', mac ? /Ajustes do Sistema/.test(told) : /denied/i.test(told), told);
+  await u.shot('5-sem-permissao');
 } catch (e) { check('chegou até o fim', false, String(e?.stack || e).slice(0, 500)); screen('erro'); }
+if (bundle) said += fs.readFileSync(appLog, 'utf8');
 console.log('\ntempos:\n' + said.split('\n').filter(l => /\[Voice\]/.test(l)).join('\n'));
 fs.writeFileSync(path.join(OUT, 'resultado.txt'), results.map(([ok, n]) => `${ok ? 'PASSOU' : 'FALHOU'}  ${n}`).join('\n'));
+if (bundle) try { execFileSync('/usr/bin/pkill', ['-f', `user-data-dir=${PROFILE}`]); } catch { /* já fechou */ }
 app.kill(); await wait(1500);
 process.exit(results.every(r => r[0]) ? 0 : 1);

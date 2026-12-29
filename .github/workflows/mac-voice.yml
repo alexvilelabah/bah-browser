@@ -1,7 +1,8 @@
 name: macOS voice test
 
-# Liga a conversa por voz num Mac de verdade (servidor do GitHub), com uma frase gravada no lugar do microfone,
-# e guarda o que o Bah entendeu, o que falou e as fotos da tela. Só roda no ramo mac-voice-test; não publica nada.
+# Gera o .dmg e testa ESSE arquivo em Macs de verdade (servidores do GitHub): instala, abre pelo macOS e conversa
+# por voz com uma frase gravada no lugar do microfone. Guarda o que o Bah entendeu, o que falou e as fotos da tela.
+# Só roda no ramo mac-voice-test; não publica nada.
 
 on:
   push:
@@ -10,18 +11,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mac-voice-test
+  cancel-in-progress: true
+
 jobs:
-  voice:
+  dmg:
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: arm64
-            runner: macos-latest
+            runner: macos-15
           - arch: x64
             runner: macos-15-intel
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,19 +44,54 @@ jobs:
           test -d node_modules/electron/dist/Electron.app
       - name: Build
         run: npm run build
-      - name: Empacotar (sem .dmg)
+      - name: Gerar o .dmg
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx --yes electron-builder --mac dir --${{ matrix.arch }} --publish never
-      - name: Prova da voz
+        run: npx --yes electron-builder --mac dmg --${{ matrix.arch }} --publish never -c.dmg.artifactName='Bah-${version}-mac-test-${arch}.${ext}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg-${{ matrix.arch }}
+          path: release/*.dmg
+          compression-level: 0
+          if-no-files-found: error
+
+  voice:
+    needs: dmg
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: arm64, runner: macos-26 }
+          - { arch: x64, runner: macos-15-intel }
+          - { arch: x64, runner: macos-26-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: dmg-${{ matrix.arch }}
+          path: dmg
+      - name: Instalar pelo .dmg
         run: |
-          APP=$(ls -d release/mac*/Bah.app | head -1)
-          codesign -dv "$APP" 2>&1 | head -12 || true
-          /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$APP/Contents/Info.plist" || true
-          node scripts/mac-voice/prova.mjs "$APP/Contents/MacOS/Bah" "$RUNNER_TEMP/perfil" provas
+          sw_vers; uname -m
+          hdiutil attach dmg/*.dmg -nobrowse -mountpoint /tmp/bah-dmg
+          cp -R /tmp/bah-dmg/Bah.app /Applications/
+          hdiutil detach /tmp/bah-dmg || true
+          codesign -dv /Applications/Bah.app 2>&1 | head -6 || true
+          /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" /Applications/Bah.app/Contents/Info.plist
+      - name: Prova da voz
+        run: node scripts/mac-voice/prova.mjs /Applications/Bah.app "$RUNNER_TEMP/perfil" "$PWD/provas"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: provas-${{ matrix.arch }}
+          name: provas-${{ matrix.runner }}
           path: provas
           if-no-files-found: ignore
