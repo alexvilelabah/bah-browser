@@ -17,6 +17,7 @@ import VoiceStage from './VoiceStage';
 import VoiceInvite, { type VoiceSetup } from './VoiceInvite';
 import { playBlop } from '../blop';
 import { isSpokenNo, soundsLikeOrder, spokenDone, spokenThought } from '../../shared/spoken-text';
+import type { Heard } from '../../shared/for-me';
 import { parseRepeatIntent } from '../macros';
 import { fmtUsd } from '../pricing';
 
@@ -184,6 +185,8 @@ interface Props {
   onResearch: (query: string) => Promise<{ answer: string; sources: Array<{ title: string; url: string; site?: string }>; isError?: boolean }>;
   /** Classifica o pedido por IA (com o contexto da aba) → agir/página/web/chat. null = falhou/indisponível (cai no fallback determinístico). */
   onClassify?: (msg: string) => Promise<'action' | 'page' | 'web' | 'chat' | null>;
+  /** O que o microfone ouviu foi dito para o Bah? sure = só vale um sim claro (o som de uma aba chega ao microfone). */
+  onForMe?: (heard: Heard, sure: boolean) => Promise<boolean>;
   onFetchHeadlines?: (query: string) => Promise<string[]>;
   onOpenUrl: (url: string) => void;
   /** Lixeira da conversa: esquecer também o que a IA guarda dela (perguntas e pedidos anteriores). */
@@ -226,7 +229,7 @@ interface Props {
 }
 
 
-export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onClassify, onOpenUrl, onClearChat, onMake, making, onTalking, makerSayRef, onGoogleLogin, googleLoggedIn, isStartupTab, pageOpen, activeTabTitle, activeTabUrl, activeIncognito, agentMaxSteps, onAgentStepsChange, agentTimeLimitMin, onAgentTimeLimitChange, onInterject, takeUnreadInterjections, onSuggestQuestions, panelOpen, onClose, activeTabId, tabIds, aiSettings, onSettingsChange, sessionCost, localSettings, onLocalSettingsChange, onSwitchToCloud }: Props) {
+export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onClassify, onForMe, onOpenUrl, onClearChat, onMake, making, onTalking, makerSayRef, onGoogleLogin, googleLoggedIn, isStartupTab, pageOpen, activeTabTitle, activeTabUrl, activeIncognito, agentMaxSteps, onAgentStepsChange, agentTimeLimitMin, onAgentTimeLimitChange, onInterject, takeUnreadInterjections, onSuggestQuestions, panelOpen, onClose, activeTabId, tabIds, aiSettings, onSettingsChange, sessionCost, localSettings, onLocalSettingsChange, onSwitchToCloud }: Props) {
   const [input, setInput] = useState('');
   // ── CHIP "LENDO ESTA PÁGINA" ────────────────────────────────────────────────────
   // A IA SEMPRE recebeu o conteúdo da aba aberta, mas isso era INVISÍVEL: quem usa não
@@ -1050,7 +1053,21 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   }, []);
 
   // O que a pessoa FALOU entra pelo mesmo caminho do que ela digita (inclusive no meio da tarefa).
+  const judging = useRef<Promise<unknown>>(Promise.resolve());   // uma frase de cada vez, na ordem em que foram ditas
   heardRef.current = (text: string) => {
+    judging.current = judging.current.then(async () => {
+      // Um vídeo no celular, a TV, alguém na sala: a IA diz se a frase é com ela. Se não é, silêncio, como faria uma pessoa.
+      const v = voiceRef.current;
+      if (!pendingConfirm && onForMe) {
+        const last = (...kinds: string[]) => { const f = [...feed].reverse().find(x => kinds.includes(x.kind)); return f && 'text' in f ? f.text : undefined; };
+        const mine = await onForMe({ text, busy: loading, lastAsk: last('chat-user', 'task'), lastReply: last('chat-assistant', 'report'), quietFor: v?.quietFor }, !!v?.tabOnSpeakers).catch(() => !v?.tabOnSpeakers);
+        if (!mine) return;
+      }
+      if (voiceOn()) takeHeardRef.current(text);
+    });
+  };
+  const takeHeardRef = useRef<(text: string) => void>(() => {});
+  takeHeardRef.current = (text: string) => {
     // Pergunta de segurança na tela: "não" pode ser falado; "sim" só com clique (a voz pode ser de outra pessoa).
     if (pendingConfirm) { if (isSpokenNo(text)) handleConfirmRisky(false); else voiceSay('⚠️ Safety pause'); return; }
     if (chatLoading) { heardWaitRef.current = text; return; }   // a caixa está travada: vai assim que destravar
@@ -1064,7 +1081,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   useEffect(() => {
     if (chatLoading || !heardWaitRef.current) return;
     const text = heardWaitRef.current; heardWaitRef.current = '';
-    if (voiceOn()) heardRef.current(text);
+    if (voiceOn()) takeHeardRef.current(text);
   }, [chatLoading]);
   // Acabou a vez (nada rodando, nada sendo falado): devolve o som das abas silenciadas.
   useEffect(() => {

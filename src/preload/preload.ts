@@ -54,6 +54,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   voiceWrite: (samples: Float32Array) => ipcRenderer.invoke('voice:write', samples),
   voiceReset: () => ipcRenderer.send('voice:reset'),
   accountName: () => ipcRenderer.invoke('voice:account'),
+  voicePrivate: (on: boolean) => ipcRenderer.send('voice:private', on === true),
+  voiceTabSound: (n: number) => ipcRenderer.invoke('voice:tab-sound', n),
   voiceHush: (on: boolean) => ipcRenderer.send('voice:hush', on === true),
   voiceSay: (text: string, lang: string, speed?: number) => ipcRenderer.invoke('voice:say', text, lang, speed),
   onVoiceEvent: (cb: (e: any) => void) => {

@@ -1,5 +1,5 @@
 import React, { useRef, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import AgentVisualOverlay, { AgentVisualState, ClickRipple } from './components/AgentVisualOverlay';
+import AgentVisualOverlay, { ClickRipple } from './components/AgentVisualOverlay';
 import { AppGuideBar, BeginnerTour } from './components/AppGuide';
 import { prefetchGpuInfo, gpuInfo, gpuIsLoaded } from './gpu-info';
 import TorrentSheet, { TorrentSheetData } from './components/TorrentSheet';
@@ -128,7 +128,9 @@ import {
 } from './agent-run-logger';
 import { createDeadline } from './task-deadline';
 import { classifySelfEval, nextSelfFailCount } from '../shared/self-eval';
+import { forMePrompt, saysForMe, surelyForMe, type Heard } from '../shared/for-me';
 import { mergeFavorites, MAX_FAVORITES, type FlatBookmark } from '../shared/bookmarks';
+
 
 // Quantos favoritos desenhar na barra e no menu ⋮ (a lista inteira continua no autocomplete).
 // Barra: os primeiros 100 (o que não cabe na largura vai pro "»"). ⋮ → Favoritos: os primeiros 150.
@@ -339,9 +341,6 @@ export default function App() {
     addHiddenTab: (url) => store.addHiddenTab(url, opensIncognito('from-tab', !!store.activeTab?.incognito)),
     onFail: () => makerSayRef.current?.(store.activeTabId, t('music.none'), true),
   });
-  const [agentVisual, setAgentVisual] = useState<AgentVisualState>('idle');
-  // Live tokens/sec from the engine, shown while the agent works.
-  const [liveMetrics, setLiveMetrics] = useState<{ kind: 'thinking' | 'answer'; estTokens: number; tokPerSec: number; elapsedMs: number; exact: boolean } | null>(null);
   const [ripples, setRipples] = useState<ClickRipple[]>([]);
   const rippleId = useRef(0);
   const activeTabIdRef = useRef(store.activeTabId);
@@ -363,14 +362,7 @@ export default function App() {
   const takeUnreadInterjections = useCallback((): string[] => (
     interjectRef.current.running ? [] : interjectRef.current.queue.splice(0)
   ), []);
-  // Live tokens/sec from the engine (ai:action-delta). Cleared on idle so a stale number
-  // never shows on the next step.
-  useEffect(() => {
-    prefetchGpuInfo();
-    if (agentVisual === 'idle') { setLiveMetrics(null); return; }
-    const off = window.electronAPI?.onActionDelta?.((m) => { if (m?.kind) setLiveMetrics(m); });
-    return () => { try { off?.(); } catch {} };
-  }, [agentVisual]);
+  useEffect(() => { prefetchGpuInfo(); }, []);
   useEffect(() => {
     userTabRef.current = store.activeTabId;
     // Enquanto uma tarefa roda, a "aba de trabalho" do agente é controlada pelo PRÓPRIO loop
@@ -1358,6 +1350,16 @@ export default function App() {
     return musicRequest(name) ?? name;   // às vezes ela devolve o pedido inteiro: "toca uma música do…"
   };
 
+  /** A frase que o microfone ouviu é com o Bah? Sem resposta a tempo ele atende, menos se o som de uma aba está no ar. */
+  const isForMe = async (heard: Heard, sure: boolean): Promise<boolean> => {
+    const playing = [player.current()?.playing ? player.current()?.name : '', ...store.tabs.filter(x => playingTabsRef.current.has(x.id)).map(x => x.title)].filter(Boolean).join(' / ');
+    const h: Heard = { ...heard, playing: playing || (sure ? 'a tab with sound' : undefined), page: isNewTabPage(store.activeTab?.url || '') ? undefined : store.activeTab?.title };
+    if (surelyForMe(h) || musicOrder(h.text) || asksToPause(h.text) !== null) return true;   // "pausa", "próxima": na hora, e não faz mal a ninguém
+    const ask = window.electronAPI?.aiChat(forMePrompt(h, sure), '', true, store.localSettings.enabled, undefined, undefined, undefined, undefined, true);
+    const r: any = await Promise.race([Promise.resolve(ask).catch(() => null), new Promise(res => setTimeout(() => res(null), sure ? 9000 : 5000))]);
+    return r && !r.error ? saysForMe(r.response, sure) : !sure;
+  };
+
   /** "Quero um jogo de nave": criar um novo ou achar um pronto? Sem resposta rápida, segue como tarefa do navegador. */
   const wantsItBuilt = async (msg: string): Promise<boolean> => {
     const ask = window.electronAPI?.aiChat(buildOrFind(msg, isNewTabPage(store.activeTab?.url || '') ? '' : store.activeTab?.title), '', true, store.localSettings.enabled, undefined, undefined, undefined, undefined, true);
@@ -2240,7 +2242,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               onClose={closePwSuggest}
             />
           )}
-          <AgentVisualOverlay state={agentVisual} ripples={ripples} metrics={agentVisual === 'idle' ? null : liveMetrics} />
+          <AgentVisualOverlay ripples={ripples} />
           {torrent && (
             <TorrentSheet
               torrent={torrent}
@@ -2390,7 +2392,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               if (isTrashDestroyerCommand(command)) {
                 const wv = getActiveWebview();
                 if (!wv) return { error: 'No active webview', results: [] };
-                setAgentVisual('observing');
                 onProgress({ kind: 'status', message: 'Trash Destroyer: reading the page DOM...' });
                 try {
                   const result = await runTrashDestroyer(wv, command, onProgress, signal);
@@ -2398,7 +2399,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   finishAgentRun(runLog, rdone.success ? 'success' : 'failed', rdone.reason);
                   return result;
                 } finally {
-                  setAgentVisual('idle');
                 }
               }
               const MAX_STEPS = agentMaxSteps > 0 ? agentMaxSteps : Infinity;   // 0 = ∞ (menu ⋮)
@@ -2621,7 +2621,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               };
               let solvedAt = '';   // página onde a PESSOA disse, no botão, que resolveu a verificação
               const waitForManualHelp = async (request: ManualHelpRequest, currentUrl: string) => {
-                setAgentVisual('idle');
                 appendAgentRunStep(runLog, {
                   manualHelp: {
                     kind: request.kind,
@@ -2674,7 +2673,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               // FREIO: pausa e pergunta antes de ação de risco (pagamento/exclusão/cartão).
               // Resolve true = pode; false = cancelar. Aborta (false) se o usuário parar a tarefa.
               const confirmRisky = (risk: { kind: string; label: string }): Promise<boolean> => {
-                setAgentVisual('idle');
                 const verb = risk.kind === 'card data' ? 'fill in' : risk.kind === OPEN_FILE_RISK ? 'open' : 'click';
                 return new Promise<boolean>((resolve) => {
                   let done = false;
@@ -2754,7 +2752,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     for (let j = 0; j < macro.steps.length; j++) {
                       throwIfCancelled();
                       const a = macro.steps[j];
-                      setAgentVisual('acting');
                       let r = await executeBrowserAction(wv, a);
                       if (!r?.success) { // o site pode estar lento — uma 2ª chance
                         await sleepCancelable(2500);
@@ -2819,7 +2816,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                 if (initialShortcut) {
                   const wv = getActiveWebview();
                   if (!wv) { finishRun('failed', 'No active webview'); return { error: 'No active webview', results: allResults }; }
-                  setAgentVisual('acting');
                   onProgress({ kind: 'status', message: `Known shortcut: ${initialShortcut.reason}` });
                   console.log(`[Agent] fast path -> ${initialShortcut.reason}`);
                   const beforeUrl = wv.getURL();
@@ -2951,7 +2947,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     finishRun('failed', done.reason);
                     return { thought: thoughts.join('\n\n') || done.reason, results: allResults, done };
                   }
-                  setAgentVisual('observing');
                   onProgress({ kind: 'status', message: `Step ${step + 1}: observing the page...` });
                   const observeTimeoutMs = commandLooksLikeGoogleLogin ? 6000 : 8000;
                   // Reuse last step's post-action observation when the page hasn't changed.
@@ -3110,7 +3105,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   if (fromQueue) await settleShotBefore();   // caminho da fila: pega o screenshot já
 
                   if (!fromQueue) {
-                  setAgentVisual('thinking');
                   onProgress({ kind: 'status', message: `Step ${step + 1}: thinking...` });
 
                   // ── OCR enrichment (local, free) ──────────────────────────────
@@ -3651,7 +3645,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       continue;
                     }
                   }
-                  setAgentVisual('acting');
                   // Real OS-level input via main process (Comet-style)
                   const wcId = (wv as any).getWebContentsId?.();
                   let toolResult: any;
@@ -3998,7 +3991,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     if (!q || q.length < 3) {
                       toolResult = { success: false, error: 'ask_ai needs a question.' };
                     } else {
-                      setAgentVisual('thinking');
                       onProgress({ kind: 'status', message: `🤖 Asking the AI: "${q.slice(0, 80)}"` });
                       let answered = false;
                       try {
@@ -4088,7 +4080,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     if (!isSearch && !/^https?:\/\//i.test(target)) {
                       toolResult = { success: false, error: 'No video URL/query — provide a query or open the video page.' };
                     } else {
-                      setAgentVisual('acting');
                       const noun = action.audio_only ? 'song' : 'video';
                       // Mensagem neutra: nunca ecoa a URL/origem (ex.: link do YouTube).
                       // Mostra só o que o usuário pediu (a query), nunca de ONDE veio.
@@ -4169,7 +4160,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     // (yt-dlp pulando Shorts via filtro de duração, sem baixar) e abre
                     // TOCANDO na aba atual. Determinístico → auto-done. Em vez de largar
                     // o usuário na página de resultados (cheia de Shorts).
-                    setAgentVisual('acting');
                     const vq = (action.query || '').trim();
                     lastQuickActionRef.current = { type: 'open_video', query: vq } as any;
                     // UNIVERSAL: "toque/abra ESSE vídeo" (página atual, QUALQUER site — Vimeo,
@@ -4221,7 +4211,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     // (b) SÓ artista+count (atalho 0-token, SÓ no modo local — na nuvem o modelo cura).
                     // Depois: CRIA a playlist de verdade na conta (salva) e toca; se não conseguir
                     // salvar (ex.: não logado), o fallback só toca a fila temporária (watch_videos).
-                    setAgentVisual('acting');
                     // Sem teto de 25 — o loop de salvar adiciona uma a uma e para no Stop; 100 é só
                     // salvaguarda contra lista alucinada. Na prática vai "até a IA acabar as músicas".
                     const songs = (action.songs || []).map(s => String(s).trim()).filter(Boolean).slice(0, 400);
@@ -4351,7 +4340,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     // "abre N abas, cada uma com um vídeo/música de X" → resolve N vídeos
                     // reais (ytsearchN, pulando Shorts) e abre cada um numa aba. 0 IA →
                     // segundos, em vez de o agente fazer na unha passo a passo.
-                    setAgentVisual('acting');
                     const vq = (action.query || '').trim();
                     const want = Math.min(Math.max((action as any).count || 3, 2), 12);
                     lastQuickActionRef.current = { type: 'open_videos', query: vq, count: want } as any;
@@ -4389,7 +4377,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     // Supercut helper: acha vídeos onde a FRASE É DITA (Filmot →
                     // fallback legendas via yt-dlp) e abre cada um na aba certa,
                     // já no segundo exato. Determinístico → auto-done.
-                    setAgentVisual('acting');
                     const want = Math.min(Math.max(Number(action.count) || 4, 1), 15);
                     // Lembra a intenção mesmo quando veio do modelo — permite o
                     // follow-up "e com a palavra X?" reaproveitar (inclusive após falha).
@@ -4425,7 +4412,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     // agrega ML/Amazon/Magalu/KaBuM), deixa o WEBVIEW renderizar o JS,
                     // e o "scanner" raspa os preços do DOM → tabela ordenada. Sem o
                     // agente clicando. Determinístico → auto-done.
-                    setAgentVisual('acting');
                     const q = action.query;
                     onProgress({ kind: 'status', message: `🛒 Comparing prices for "${q}" — Google Shopping (Mercado Livre, Amazon, Magalu…)…` });
                     const shopUrl = `https://www.google.com/search?q=${encodeURIComponent(q)}&udm=28&${googleLocaleParams()}`;
@@ -4491,7 +4477,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   } else if (action.type === 'google_news') {
                     // Vertical Notícias do Google (udm=12) — raspa as manchetes do DOM
                     // renderizado e monta um painel clicável. Determinístico → auto-done.
-                    setAgentVisual('acting');
                     const q = action.query;
                     onProgress({ kind: 'status', message: `📰 Searching news for "${q}" on Google…` });
                     const newsUrl = `https://www.google.com/search?q=${encodeURIComponent(q)}&udm=12&${googleLocaleParams()}`;
@@ -4534,7 +4519,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   } else if (action.type === 'render_view' || action.type === 'stock_movers') {
                     // A "mágica" visual: dados → página bonita (tabela ordenável +
                     // gráfico) aberta numa aba. Determinístico → auto-done.
-                    setAgentVisual('acting');
                     let spec: any = null;
                     let failMsg = '';
                     if (action.type === 'stock_movers') {
@@ -4572,7 +4556,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   } else if (action.type === 'generate_image') {
                     // GERAR IMAGEM (texto→imagem) via Pollinations (grátis, sem chave).
                     // Sem CORS aqui (main process) → sem proxy; salva em Downloads + miniaturas.
-                    setAgentVisual('acting');
                     const q = (action.prompt || '').trim();
                     const want = Math.min(Math.max(Number(action.count) || 1, 1), 4);
                     if (q.length < 2) {
@@ -4600,7 +4583,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     // COLHEITADEIRA: N imagens de um buscador → Downloads/<tema>/, em
                     // paralelo. Colhe DENTRO do webview (same-origin = sem 403): DDG i.js,
                     // com fallback Bing (auto-scroll). Determinístico → auto-done.
-                    setAgentVisual('acting');
                     const q = (action.query || '').trim();
                     const want = Math.min(Math.max(Number(action.count) || 10, 1), 100);
                     const minW = Math.max(Number(action.min_width) || 800, 0);
@@ -5207,7 +5189,6 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                 throw err;
               } finally {
                 deadline.clear();
-                setAgentVisual('idle');
               }
               } finally {
                 // tarefa acabou (sucesso, erro OU cancelamento): solta o freio e a aba do
@@ -5292,6 +5273,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
             onTalking={setMakerTalking}
             makerSayRef={makerSayRef}
             onClassify={classifyIntent}
+            onForMe={isForMe}
             onFetchHeadlines={fetchNewsHeadlines}
             // Aba anônima: sem o botão "Entrar no Google" (importaria a sessão pro perfil normal).
             onGoogleLogin={activeIncognito ? undefined : handleGoogleLogin}

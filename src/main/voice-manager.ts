@@ -1,6 +1,7 @@
 // Ponte entre a tela e o motor de voz (voice/voice-engine.ts, num utilityProcess).
 // Regra de segurança que mora AQUI: enquanto uma aba toca som, o microfone é ignorado. Senão a letra
-// de uma música — ou um vídeo dizendo "abra tal site" — viraria pedido pra IA.
+// de uma música — ou um vídeo dizendo "abra tal site" — viraria pedido pra IA. A exceção é o fone: a tela
+// confere que o som da aba não chega ao microfone (shared/sound-leak.ts) e avisa por voice:private.
 import { creationIdOf } from '../shared/maker';
 import { ipcMain, utilityProcess, webContents, type UtilityProcess, type WebContents } from 'electron';
 import { execFile } from 'child_process';
@@ -23,6 +24,9 @@ export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserW
   let starting: Promise<void> | null = null;
   let seq = 0;
   let audible = false;
+  let noisy = '';           // quais abas tocam agora
+  let priv = false;         // o som das abas não chega ao microfone (fone)
+  const deaf = () => audible && !priv;
   let poll: ReturnType<typeof setInterval> | null = null;
   let idle: ReturnType<typeof setTimeout> | undefined;
   const waiting = new Map<number, (v: any) => void>();
@@ -45,17 +49,17 @@ export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserW
     hushed.clear();
   }
   function watchTabs() {
-    const now = noisyTabs().length > 0;
-    if (now === audible) return;
-    audible = now;
-    if (now) child?.postMessage({ t: 'reset' });   // joga fora o que já tinha entrado
-    event({ kind: 'tab-sound', on: now });
+    const ids = noisyTabs().map(w => w.id).sort().join(), now = !!ids;
+    if (ids === noisy) return;
+    noisy = ids; audible = now;
+    if (deaf()) child?.postMessage({ t: 'reset' });   // joga fora o que já tinha entrado
+    event({ kind: 'tab-sound', on: now, tabs: ids });
   }
   function stop() {
     clearTimeout(idle);
     if (poll) { clearInterval(poll); poll = null; }
     unhush();
-    audible = false;
+    audible = priv = false; noisy = '';
     const c = child; child = null; starting = null;
     for (const r of waiting.values()) r({ ok: false, error: 'stopped' });
     waiting.clear();
@@ -70,10 +74,10 @@ export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserW
       c.on('message', (m: any) => {
         if (c !== child) return;
         if (m.t === 'ready') resolve();
-        else if (m.t === 'talking') { if (!audible) event({ kind: 'talking', on: m.on }); }
+        else if (m.t === 'talking') { if (!deaf()) event({ kind: 'talking', on: m.on }); }
         else if (m.t === 'heard') {
           console.log(`[Voice] heard ${m.seconds.toFixed(1)}s of speech in ${m.ms}ms`);   // o texto não vai pro log
-          if (!audible) event({ kind: 'heard', text: m.text, lasted: m.seconds * 1000 + m.ms });
+          if (!deaf()) event({ kind: 'heard', text: m.text, lasted: m.seconds * 1000 + m.ms });
         }
         else if (m.t === 'speech') {
           if (m.ms) console.log(`[Voice] sentence ready in ${m.ms}ms`);
@@ -105,7 +109,7 @@ export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserW
     if (!files) return { ok: false, error: 'not-installed' };
     try {
       await start(files);
-      audible = false; watchTabs();
+      audible = priv = false; noisy = ''; watchTabs();
       if (!poll) poll = setInterval(watchTabs, 250);
       return { ok: true, account: await accountName() };
     } catch (err: any) { stop(); return { ok: false, error: String(err?.message || err) }; }
@@ -114,8 +118,29 @@ export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserW
   ipcMain.handle('voice:account', async (e) => (fromUi(e) ? accountName() : ''));
   ipcMain.handle('voice:stop', (e) => { if (fromUi(e)) stop(); });
   ipcMain.on('voice:audio', (e, samples: Float32Array) => {
-    if (!fromUi(e) || !child || audible || !(samples instanceof Float32Array) || samples.length > 16000) return;
+    if (!fromUi(e) || !child || deaf() || !(samples instanceof Float32Array) || samples.length > 16000) return;
     child.postMessage({ t: 'audio', samples });
+  });
+  ipcMain.on('voice:private', (e, on: boolean) => {
+    if (!fromUi(e) || priv === (on === true)) return;
+    priv = on === true;
+    if (deaf()) child?.postMessage({ t: 'reset' });   // tirou o fone: a frase pela metade pode ser do vídeo
+  });
+  // O som da aba que toca (a n-ésima), para a tela comparar com o microfone. Fica no computador: nada é gravado nem enviado.
+  // Só por getDisplayMedia dá para ouvir a aba SEM calá-la na caixa de som (enableLocalEcho), e ele só abre num gesto da
+  // pessoa: por isso é daqui que a tela é chamada, e só a aba escolhida aqui pode ser entregue, uma vez.
+  let wanted: WebContents | null = null;
+  ipcMain.handle('voice:tab-sound', async (e, n: number) => {
+    const tab = fromUi(e) && child ? noisyTabs()[n] : null;
+    if (!tab) return false;
+    const ui = e.sender;
+    ui.session.setDisplayMediaRequestHandler((req, give) => {
+      const w = wanted; wanted = null;
+      const mine = !!req.frame && req.frame.frameTreeNodeId === ui.mainFrame.frameTreeNodeId;
+      try { give(w && mine && !w.isDestroyed() ? { video: w.mainFrame, audio: w.mainFrame, enableLocalEcho: true } : {}); } catch {}
+    });
+    wanted = tab;
+    try { return await ui.executeJavaScript('window.__bahTabSound()', true) === true; } catch { return false; } finally { wanted = null; }
   });
   ipcMain.on('voice:reset', (e) => { if (fromUi(e)) child?.postMessage({ t: 'reset' }); });
   // Botão do microfone. O motor ocupa ~1 GB de memória: fica pronto por 5 minutos depois do último ditado, para

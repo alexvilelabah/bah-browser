@@ -32,12 +32,3 @@ test('the metric crosses the IPC boundary on a documented channel', () => {
   assert.ok(/attachLocalMetrics\(localEngine\)/.test(main), 'the local engine must actually be attached');
   assert.ok(/ipcRenderer\.on\('ai:action-delta', listener\)/.test(preload), 'preload must listen on the same channel');
 });
-
-test('the UI shows tokens and rate, and every language has the label', () => {
-  const overlay = rd('src/renderer/components/AgentVisualOverlay.tsx');
-  assert.ok(/tokPerSec\} tok\/s/.test(overlay), 'UI must show the rate');
-  const i18n = rd('src/renderer/i18n.ts');
-  for (const key of ["'overlay.thinking'", "'overlay.writing'"]) {
-    assert.equal((i18n.match(new RegExp(key.replace('.', '\\.'), 'g')) || []).length, 3, `${key} needs en/pt/es`);
-  }
-});
