@@ -16,6 +16,13 @@ const PICTURES = new RegExp(String.raw`^\s*${POLITE}(?:(?:me\s+)?mostr(?:a|e|ar)
 const MORE = /(?<![\p{L}])(?:e|and|y|depois|then|luego)\s+(?:me|a[ií]|clica|abre|compra|baixa|compara|resume|manda|envia|faz|escreve|escolhe|acha|v[eê]|diz|diga|conta|toca|l[eê]|click|open|buy|download|compare|send|tell|write|pick|play|read|descarga|haz|dime|abre)(?![\p{L}])|(?:mais\s+(?:barat|car|nov|vist|recent)|melhor|cheap|newest|best|latest|m[aá]s\s+(?:barat|nuev)|mejor|onde\s+algu[eé]m|where\s+some)/iu;
 const POINTS = /(?<![\p{L}])(?:ess[ae]s?|est[ae]s?|dess[ae]s?|dest[ae]s?|aqui|isso|minhas?|meus?|this|that|these|here|my|aqu[ií])(?![\p{L}])/iu;
 
+const CAN_YOU = /^\s*(?:(?:ol[aá]|oi|ei|bah|ok|hi|hey|hola|por favor|please)[\s,!.]+)*(?:(?:voc[eê]|vc|c[eê]|tu|usted)\s+)?(?:pode(?:s|ria|rias)?|consegue[s]?|can\s+you|could\s+you|would\s+you|will\s+you|puedes?|podr[ií]as?)\s+(?:please\s+|por favor\s+)?(?=\p{L})/iu;
+/** "Você pode abrir o YouTube para mim?" é um pedido educado, não uma pergunta: fica "abrir o YouTube para mim". */
+export function politeOrder(msg: string): string {
+  const text = String(msg || '').trim(), order = text.replace(CAN_YOU, '');
+  return order === text ? text : order.replace(/[?\s]+$/, '');
+}
+
 export type SiteOrder = { kind: 'open'; site: string } | { kind: 'search'; site: string; what: string } | { kind: 'images'; what: string };
 
 const OPEN_FIRST = new RegExp(String.raw`^\s*${POLITE}${OPEN}\s+${AT}(\S.*)$`, 'iu');
@@ -30,7 +37,7 @@ export function startsByOpening(msg: string, known: (name: string) => boolean): 
 
 /** known = "este nome é um site que o navegador conhece?" */
 export function siteOrder(msg: string, known: (name: string) => boolean): SiteOrder | null {
-  const text = String(msg || '').trim();
+  const text = politeOrder(msg);
   if (!text || text.length > 160 || /[?\n]/.test(text)) return null;
   const clear = (what: string) => what.length > 1 && !MORE.test(what) && !POINTS.test(what);
   const open = OPEN_IT.exec(text);

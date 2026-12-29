@@ -1,4 +1,4 @@
-import { siteOrder, startsByOpening } from '../shared/site-order';
+import { politeOrder, siteOrder, startsByOpening } from '../shared/site-order';
 import type { ObservedState } from './page-executor';
 import { getLang, googleLocaleParams } from './i18n';
 import { aiMayRecord } from './incognito';
@@ -1213,7 +1213,7 @@ function extractSearchQuery(command: string, site: SiteShortcut): string {
   const quoted = command.match(/["“”'‘’]([^"“”'‘’]{2,})["“”'‘’]/);
   if (quoted?.[1]) return quoted[1].replace(/\s+/g, ' ').trim();
 
-  let q = command.replace(/(?:^|[\s,])(?:(?:pra|para) mim|por favor|a[ií]|for me|please)(?=[\s.,;:!?]|$)/ig, ' ');
+  let q = politeOrder(command).replace(/(?:^|[\s,])(?:(?:pra|para) mim|por favor|a[ií]|for me|please)(?=[\s.,;:!?]|$)/ig, ' ');
   // "abra o site do g1 e me diga as 3 principais notícias": o resto é tarefa, não palavra de busca.
   q = q.replace(/\s*,?\s+(?:e|and|y)\s+(?:me\s+)?(?:diga|diz|fale|fala|conte|conta|veja|leia|resuma|clique|clica|compre|baixe|tell|say|read|click|buy|download|summari[sz]e|dime|lee)(?![\p{L}]).*$/iu, ' ');
   for (const name of site.names) q = q.replace(new RegExp(`(?:(?:site|website|p[aá]gina|sitio)\\s+(?:(?:oficial\\s+)?(?:do|da|de|of|del)\\s+)?)?${anyAccent(name)}`, 'ig'), ' ');
