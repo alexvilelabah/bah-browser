@@ -67,6 +67,8 @@ body {
   height:40px;position:relative;
 }
 .top-bar::after{content:none;}
+/* Mac: lugar dos três botões coloridos (main.ts, trafficLightPosition) */
+.top-bar.mac-buttons{padding-left:76px;}
 .top-bar-tabs{flex:1 1 0;display:flex;-webkit-app-region:drag;min-width:0;}
 .top-bar-tabs .tab-bar{flex:1 1 0;height:40px;padding:0 4px;-webkit-app-region:drag;min-width:0;}
 

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, session, Menu, clipboard, webContents, shell, dialog, safeStorage, Notification, Tray, nativeImage, components, screen, net as electronNet } from 'electron';
+import { app, BrowserWindow, ipcMain, session, Menu, clipboard, webContents, shell, dialog, safeStorage, Notification, Tray, nativeImage, components, screen, systemPreferences, net as electronNet } from 'electron';
 import { setPageControl } from '../shared/page-control';
 import { autoUpdater } from 'electron-updater';
 import { ElectronBlocker, fullLists } from '@ghostery/adblocker-electron';
@@ -1123,6 +1123,8 @@ function createWindow(): void {
     minHeight: 600,
     frame: false,
     titleBarStyle: 'hidden',
+    // Mac: os três botões coloridos no meio da altura da faixa de abas (40 px), que abre espaço pra eles.
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 13 } } : {}),
     autoHideMenuBar: true,
     show: false,   // só mostra no ready-to-show → abre já pintada, sem flash/janela vazia
     backgroundColor: '#1a1a1a',
@@ -1153,12 +1155,23 @@ function createWindow(): void {
   // <webview> usam outra sessão (partition persist:browser), com as regras próprias de
   // site-permissions.ts (o Bah pergunta antes de liberar câmera/microfone).
   mainWindow.webContents.session.setPermissionRequestHandler((wc, permission, callback) => {
-    if (permission === 'media') return callback(wc === mainWindow?.webContents);
+    if (permission === 'media') {
+      const ours = wc === mainWindow?.webContents;
+      if (!ours || process.platform !== 'darwin') return callback(ours);
+      // O Mac pergunta uma vez, com a janelinha dele. Sem esperar a resposta, o microfone abre mudo.
+      return void systemPreferences.askForMediaAccess('microphone').then(callback, () => callback(false));
+    }
     if (permission === 'geolocation') return callback(false);   // a UI não usa localização
     callback(true);   // demais permissões da própria UI: mantém o permissivo de antes
   });
   mainWindow.webContents.session.setPermissionCheckHandler((wc, permission) =>
     permission === 'media' ? wc === mainWindow?.webContents : permission !== 'geolocation');
+
+  // Mac em tela cheia não mostra os três botões: a faixa de abas volta a usar o canto.
+  if (process.platform === 'darwin') {
+    mainWindow.on('enter-full-screen', () => mainWindow?.webContents.send('window:full', true));
+    mainWindow.on('leave-full-screen', () => mainWindow?.webContents.send('window:full', false));
+  }
 
   // Links de outros apps (default-browser.ts) esperam a tela nova avisar que já escuta.
   windowCreatedOnce = true;

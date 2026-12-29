@@ -23,7 +23,7 @@ import { ABOUT_BAH, asksWhatItDoes } from '../shared/about-bah';
 import { addRecentFiles, fileName, opensDirectly, pickRecentFile, recentFilesNote, splitOpenAfter, type RecentFile } from '../shared/recent-files';
 import { parseSongList, songListPrompt, SONG_LIST_TIMEOUT_MS } from '../shared/playlist-songs';
 import AddressBar from './components/AddressBar';
-import { shortcut } from './platform';
+import { IS_MAC, shortcut } from './platform';
 import AgentCommandBar, { AgentProgressEvent } from './components/AgentCommandBar';
 import HwMonitor from './components/HwMonitor';
 import { classifyRisk, riskForAction, socialActionToBlock, RiskInfo } from './risk';
@@ -149,6 +149,7 @@ declare global {
     electronAPI?: {
     gpuInfo?: () => Promise<any>;
       minimize: () => void;
+      onWindowFull?: (cb: (on: boolean) => void) => () => void;
       setWorking?: (on: boolean) => void;
       maximize: () => void;
       close: () => void;
@@ -539,6 +540,8 @@ export default function App() {
   }), [markClick]);
 
   const [adblockOn, setAdblockOn] = useState(true);
+  const [windowFull, setWindowFull] = useState(false);   // Mac em tela cheia: os três botões somem
+  useEffect(() => window.electronAPI?.onWindowFull?.(setWindowFull), []);
   const [adblockActive, setAdblockActive] = useState(true);
   const [hwAccelOn, setHwAccelOn] = useState(true);
   // Menu ⋮ (canto superior) + favoritos (estilo Chrome, salvos localmente).
@@ -1833,7 +1836,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
 
   return (
     <div className="app-container">
-      <div className="top-bar">
+      <div className={`top-bar${IS_MAC && !windowFull ? ' mac-buttons' : ''}`}>
         <div className="top-bar-tabs">
           <TabBar
             tabs={store.tabs}
@@ -1856,7 +1859,8 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
           <svg width="18" height="18" viewBox="5 2 14 14" fill="currentColor"><path d="M12 2.5l1.7 4.6 4.6 1.7-4.6 1.7L12 15.1l-1.7-4.6L5.7 8.8l4.6-1.7L12 2.5z"/></svg>
           <span>{t('ai.short')}</span>
         </button>
-        <div className="window-controls">
+        {/* O Mac já desenha os botões dele, à esquerda. */}
+        {!IS_MAC && <div className="window-controls">
           <button onClick={() => window.electronAPI?.minimize()} className="win-btn minimize" title={t('win.minimize')}>
             <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1"><path d="M2 6h8"/></svg>
           </button>
@@ -1866,7 +1870,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
           <button onClick={() => window.electronAPI?.close()} className="win-btn close" title={t('win.close')}>
             <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.1"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
           </button>
-        </div>
+        </div>}
       </div>
 
       <div className={`address-bar-row${activeIncognito ? ' incognito' : ''}`}>
