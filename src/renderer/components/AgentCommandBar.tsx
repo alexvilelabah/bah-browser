@@ -16,7 +16,7 @@ import VoiceOrb from './VoiceOrb';
 import VoiceStage from './VoiceStage';
 import VoiceInvite, { type VoiceSetup } from './VoiceInvite';
 import { playBlop } from '../blop';
-import { isSpokenNo, soundsLikeOrder, spokenDone, spokenThought } from '../../shared/spoken-text';
+import { isForeign, isSpokenNo, soundsLikeOrder, spokenDone, spokenThought, type SpokenLang } from '../../shared/spoken-text';
 import type { Heard } from '../../shared/for-me';
 import { parseRepeatIntent } from '../macros';
 import { fmtUsd } from '../pricing';
@@ -187,6 +187,7 @@ interface Props {
   onClassify?: (msg: string) => Promise<'action' | 'page' | 'web' | 'chat' | null>;
   /** O que o microfone ouviu foi dito para o Bah? sure = só vale um sim claro (o som de uma aba chega ao microfone). */
   onForMe?: (heard: Heard, sure: boolean) => Promise<boolean>;
+  onTranslate?: (text: string, lang: SpokenLang) => Promise<string>;
   onFetchHeadlines?: (query: string) => Promise<string[]>;
   onOpenUrl: (url: string) => void;
   /** Lixeira da conversa: esquecer também o que a IA guarda dela (perguntas e pedidos anteriores). */
@@ -229,7 +230,7 @@ interface Props {
 }
 
 
-export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onClassify, onForMe, onOpenUrl, onClearChat, onMake, making, onTalking, makerSayRef, onGoogleLogin, googleLoggedIn, isStartupTab, pageOpen, activeTabTitle, activeTabUrl, activeIncognito, agentMaxSteps, onAgentStepsChange, agentTimeLimitMin, onAgentTimeLimitChange, onInterject, takeUnreadInterjections, onSuggestQuestions, panelOpen, onClose, activeTabId, tabIds, aiSettings, onSettingsChange, sessionCost, localSettings, onLocalSettingsChange, onSwitchToCloud }: Props) {
+export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onClassify, onForMe, onTranslate, onOpenUrl, onClearChat, onMake, making, onTalking, makerSayRef, onGoogleLogin, googleLoggedIn, isStartupTab, pageOpen, activeTabTitle, activeTabUrl, activeIncognito, agentMaxSteps, onAgentStepsChange, agentTimeLimitMin, onAgentTimeLimitChange, onInterject, takeUnreadInterjections, onSuggestQuestions, panelOpen, onClose, activeTabId, tabIds, aiSettings, onSettingsChange, sessionCost, localSettings, onLocalSettingsChange, onSwitchToCloud }: Props) {
   const [input, setInput] = useState('');
   // ── CHIP "LENDO ESTA PÁGINA" ────────────────────────────────────────────────────
   // A IA SEMPRE recebeu o conteúdo da aba aberta, mas isso era INVISÍVEL: quem usa não
@@ -329,6 +330,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   const [inviteAsked, setInviteAsked] = useState(false);   // a pessoa pediu pelo botão, ou acabou de baixar
   const voiceRef = useRef<VoiceChat | null>(null);
   const heardRef = useRef<(text: string) => void>(() => {});
+  const translateRef = useRef(onTranslate); translateRef.current = onTranslate;
   const heardWaitRef = useRef('');
   const heardNowRef = useRef(false);   // este pedido veio do microfone (com a voz ligada também dá pra digitar)
   useEffect(() => {
@@ -343,6 +345,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     void eapi?.voiceSetup?.().then(learn).catch(() => {});
     const offSetup = eapi?.onVoiceEvent?.((e: any) => { if (e?.kind === 'setup') learn(e.setup); });
     const v = new VoiceChat(txt => heardRef.current(txt), m => setVoiceMood(m), err => push({ kind: 'error', text: `Voice: ${err}` }));
+    v.translate = (text, lang) => translateRef.current?.(text, lang) ?? Promise.resolve('');
     voiceRef.current = v;
     return () => { alive = false; offSetup?.(); if (v.mood !== 'off') v.stop(); };
   }, []);
@@ -674,7 +677,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
       const result = await onExecute(cmd, event => {
         if (event.kind === 'thought' && event.acting && voiceOn() && Date.now() - toldAt > 9000) {
           const line = spokenThought(event.message.replace(/^\[\d+\]\s*/, ''));
-          if (line) { toldAt = Date.now(); voiceSay(line); voiceRef.current?.waiting(true); }
+          if (line && !isForeign(line, voiceRef.current!.lang)) { toldAt = Date.now(); voiceSay(line); voiceRef.current?.waiting(true); }
         }
         if (event.kind === 'say') {
           if (!toldLive) voiceRef.current?.waiting(false);
@@ -686,7 +689,8 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
         } else if (event.kind === 'manual_help') {
           manualContinueRef.current = event.onContinue;
           setManualHelp({ message: event.message, instruction: event.instruction });
-          push({ kind: 'help', message: event.message, instruction: event.instruction });
+          const mine = getLang() === 'en' ? null : spokenDone(event.instruction, getLang()) || spokenDone(event.message, getLang());
+          push({ kind: 'help', message: mine || event.message, instruction: mine ? '' : event.instruction });
           voiceRef.current?.waiting(false);   // agora quem espera é ele
           voiceSay(event.instruction || event.message);
         } else if (event.kind === 'plan_preview') {
@@ -715,7 +719,8 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
         push({ kind: 'error', text: result.error });
         voiceSay(spokenDone(result.error, 'en') ? result.error : '⚠️ Voice problem');   // o erro técnico fica só escrito
       } else if ((result.done as any)?.reason) {
-        const said = (result.done as any).reason;
+        const reason = (result.done as any).reason;
+        const said = (voiceOn() && await voiceRef.current?.own(reason)) || reason;   // a IA local às vezes termina em inglês
         push(result.sources?.length ? { kind: 'chat-assistant', text: said, sources: result.sources } : { kind: 'report', text: said });
         if (!toldLive) voiceSay(said);
         // Só toca o sino de "pronto" em SUCESSO. Tarefa cancelada/falha mostra o
@@ -1092,7 +1097,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     const msg = (spokenText ?? input).trim();
     if (!msg) return;
     heardNowRef.current = spokenText !== undefined;
-    if (spokenText === undefined) (window as any).electronAPI?.setUILanguage?.(getLang(), true);
+    if (spokenText === undefined) { voiceRef.current?.follow(msg); (window as any).electronAPI?.setUILanguage?.(getLang(), true); }
     // Tarefa do agente rodando e a pessoa mudou de ideia: a mensagem vai PRA tarefa (a IA
     // para o que está pensando, lê e decide — ajustar, mudar de rumo ou encerrar). Se a
     // tarefa estava parada em "Preciso de você", a resposta da pessoa conta como continuar.
@@ -2205,7 +2210,7 @@ function FeedRow({ item, onContinue, helpActive, onConfirmRisky, confirmActive, 
         <div className="feed-help-card">
           <div className="feed-help-title">{t('feed.helpTitle')}</div>
           <div className="feed-help-msg">{item.message}</div>
-          <div className="feed-help-instr">{item.instruction}</div>
+          {item.instruction && <div className="feed-help-instr">{item.instruction}</div>}
           {helpActive && <button className="manual-continue-btn" onClick={onContinue}>{t('feed.continue')}</button>}
         </div>
       );

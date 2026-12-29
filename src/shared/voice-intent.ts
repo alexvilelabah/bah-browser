@@ -83,3 +83,8 @@ export function searchQueryOf(url: string): string | null {
     return u.searchParams.get('q')?.trim() || null;
   } catch { return null; }
 }
+
+/** "Clica no botão assistir filme": é um clique na página, não um vídeo chamado "Clica no botão". */
+export const asksToClick = (msg: string): boolean =>
+  /^(?:\w+ ){0,2}?(?:cli(?:ca|que|car)|apert[ae]r?|pression[ae]r?|click|press|tap|puls[ae]|pinch[ae]|ha(?:z|ga) clic)\s+(?:n?[oa]s?|em|n?um|n?uma|on|the|en|el|la|where|onde|aqui|ali)\b/
+    .test(msg.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim());

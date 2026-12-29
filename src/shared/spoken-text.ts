@@ -24,6 +24,18 @@ export function detectSpokenLang(text: string, fallback: SpokenLang = 'en', marg
   return best;
 }
 
+const OTHER_LANG = /ingl[eê]s|english|espanhol|espa[nñ]ol|spanish|portugu|franc[eê]s|french|alem[aã]|german|italian|japon|japan|idioma|l[ií]ngua|language|tradu|translat/i;
+/** A pessoa falou de outro idioma ("como se diz isso em inglês?")? Então a resposta pode vir nele. */
+export const wantsOtherLang = (request: string): boolean => OTHER_LANG.test(request);
+
+/** O texto está claramente em outro idioma que não o da conversa? Título ou nome solto não conta. */
+export const isForeign = (text: string, lang: SpokenLang): boolean =>
+  text.split(/\s+/).length >= 4 && detectSpokenLang(text, lang, 3) !== lang;
+
+export const translatePrompt = (text: string, lang: SpokenLang): string =>
+  `Say this to the user in ${{ en: 'English', pt: 'Brazilian Portuguese', es: 'Spanish' }[lang]}, the way people really talk, in 1 or 2 short sentences. Keep names, numbers and titles. ` +
+  `Reply with only what is said.\n\n${text.slice(0, 900)}`;
+
 /** Idioma do pedido, em inglês ("English"), só quando é claro; '' na dúvida. */
 export function clearLangName(text: string): string {
   const l = detectSpokenLang(text, 'en');
@@ -132,6 +144,9 @@ const ACK_NAME: Record<SpokenLang, (n: string) => string> = {
 export const ackPhrases = (lang: SpokenLang, name = ''): string[] => (name ? [ACK_NAME[lang](name), ...ACKS[lang]] : ACKS[lang]);
 export const ackPhrase = (lang: SpokenLang, n: number, name = ''): string => { const a = ackPhrases(lang, name); return a[Math.abs(n) % a.length]; };
 
+// Não deu para traduzir a tempo: melhor isto do que falar noutro idioma.
+export const ON_SCREEN: Record<SpokenLang, string> = { en: "It's on the screen, take a look.", pt: 'Deixei escrito aí na tela, dá uma olhada.', es: 'Lo dejé escrito en la pantalla, échale un vistazo.' };
+
 export const GOT_IT: Record<SpokenLang, string> = { en: 'Got it.', pt: 'Entendi.', es: 'Entendido.' };
 
 /** "não", "cancela"... Recusar por voz pode; AUTORIZAR é só com clique. */
@@ -184,6 +199,11 @@ const DONE: Array<[RegExp, Record<SpokenLang, (m: RegExpMatchArray) => string>]>
     es: m => (m[2] === m[3] ? `Listo, la lista ${m[1]} ya tiene las ${m[2]} canciones. ¡Disfruta!` : `La lista ${m[1]} está lista, pero solo conseguí ${m[2]} de las ${m[3]} canciones.`) }],
   [/^⚠️ Safety pause .*can run programs/s, { en: () => 'This file can run programs on your computer. If you trust it, click the button to open it.', pt: () => 'Esse arquivo pode rodar programas no seu computador. Se você confia nele, clica no botão pra abrir.', es: () => 'Este archivo puede ejecutar programas en tu ordenador. Si confías en él, haz clic en el botón para abrirlo.' }],
   [/^⚠️ Download question/, { en: () => "This is a program, so I need your click. The question is on your screen.", pt: () => 'Isso é um programa, então preciso do seu clique. A pergunta está na sua tela.', es: () => 'Esto es un programa, así que necesito tu clic. La pregunta está en tu pantalla.' }],
+  // Pedidos de ajuda no meio da tarefa. Presos ao começo da frase pronta: uma resposta da IA que só fala de captcha não é um pedido.
+  [/^Solve the captcha\/verification manually|^Human\/captcha verification detected on /, { en: () => "The site wants to check you're not a robot. Do it on the page, then click Continue.", pt: () => 'O site quer confirmar que você não é um robô. Resolve ali na página e clica em Continuar.', es: () => 'El sitio quiere comprobar que no eres un robot. Hazlo en la página y haz clic en Continuar.' }],
+  [/^Log in or create the account manually|^This site \(.*?\) requires login|^Login form detected on |^Google login was not completed/, { en: () => 'This site wants you to sign in. Do it on the page, then click Continue.', pt: () => 'Esse site pede login. Entra com a sua conta ali na página e clica em Continuar.', es: () => 'Este sitio pide iniciar sesión. Entra con tu cuenta en la página y haz clic en Continuar.' }],
+  [/^If you have access, sign in manually|^Content blocked by a paywall on /, { en: () => 'This page is for subscribers. If you have an account, sign in and click Continue. If not, I can look for another site.', pt: () => 'Essa página é só pra assinante. Se você tem conta, entra e clica em Continuar. Se não, posso procurar em outro site.', es: () => 'Esta página es solo para suscriptores. Si tienes cuenta, entra y haz clic en Continuar. Si no, puedo buscar en otro sitio.' }],
+  [/^\S+ is asking for its app, an extension or SMS\/2FA /, { en: () => 'The site is asking for an app, an extension or a code before going on. Have a look at the page, then click Continue.', pt: () => 'O site está pedindo um aplicativo, uma extensão ou um código pra continuar. Dá uma olhada na página e depois clica em Continuar.', es: () => 'El sitio pide una aplicación, una extensión o un código para seguir. Mira la página y luego haz clic en Continuar.' }],
   [/^⚠️ Voice problem/, { en: () => 'Something went wrong here. Want to try again?', pt: () => 'Deu um problema aqui. Tenta de novo?', es: () => 'Algo falló. ¿Lo intentas otra vez?' }],
   [/^⚠️ Safety pause/, { en: () => 'I need your okay for this one. Click the button if I can go ahead.', pt: () => 'Preciso do seu ok pra isso. Clica no botão se eu puder continuar.', es: () => 'Necesito tu permiso para esto. Haz clic en el botón si puedo seguir.' }],
   [/couldn't SAVE the playlist/, { en: () => "The songs are playing, but I couldn't save the playlist. Check if you're signed in to YouTube.", pt: () => 'As músicas estão tocando, mas não consegui salvar a playlist. Vê se você está com a conta do YouTube aberta.', es: () => 'Las canciones suenan, pero no pude guardar la lista. Mira si tienes la cuenta de YouTube abierta.' }],

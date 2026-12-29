@@ -7,7 +7,7 @@ import { getLang } from './i18n';
 import { TabSoundWatch, type TabSoundState } from './tab-sound-watch';
 import { EchoGate, toDb } from '../shared/echo-gate';
 import { inOurLetters } from '../shared/heard-name';
-import { ackPhrase, ackPhrases, detectSpokenLang, firstNameFrom, isEchoOf, isNoiseUtterance, isUnfinished, joinSpoken, GOT_IT, nextWait, spokenDone, toSpokenSentences, type SpokenLang } from '../shared/spoken-text';
+import { ackPhrase, ackPhrases, detectSpokenLang, firstNameFrom, isEchoOf, isNoiseUtterance, isForeign, isUnfinished, joinSpoken, wantsOtherLang, GOT_IT, ON_SCREEN, nextWait, spokenDone, toSpokenSentences, type SpokenLang } from '../shared/spoken-text';
 
 /** off · loading · listening (à espera) · hearing (você está falando) · speaking · tab-sound (uma aba toca som). */
 export type VoiceMood = 'off' | 'loading' | 'listening' | 'hearing' | 'speaking' | 'tab-sound' | 'building';
@@ -254,9 +254,9 @@ export class VoiceChat {
     if (!text) return;
     this.rest();
     this.cancelSpeech();   // a pessoa seguiu em frente: o que ele ia dizer fica só escrito
-    const lang = detectSpokenLang(text, this.lang);
-    const changed = lang !== this.lang;
-    this.lang = lang;
+    const before = this.lang;
+    this.follow(text);
+    const changed = before !== this.lang;
     this.onHeard(text);
     if (changed) this.warmAcks();   // depois: o "já vou" deste pedido passa na frente
   }
@@ -335,7 +335,44 @@ export class VoiceChat {
   /** Fala um texto depois do que já está na fila. A próxima frase é gerada enquanto a atual toca. */
   say(text: string, speed?: number) {
     if (this.mood === 'off' || this.mood === 'loading') return;
-    const ready = spokenDone(text, this.lang);
+    const ready = spokenDone(text, this.lang), turn = this.turn;
+    const wrong = !ready && !this.anyLang && isForeign(text, this.lang);
+    if (!wrong && !this.turning) { this.sayNow(text, ready, speed); return; }
+    // Avisos do próprio Bah são escritos em inglês, e uma IA fraca às vezes responde nele: traduz antes de falar.
+    // O que vier depois espera a vez, para não passar na frente.
+    this.turning++; this.queued++;
+    this.turned = this.turned.then(async () => {
+      let said = text;
+      if (wrong && turn === this.turn) {
+        said = await this.own(text) || ON_SCREEN[this.lang];
+      }
+      this.turning--;
+      if (turn !== this.turn) return;   // cancelSpeech já zerou a fila
+      this.queued = Math.max(0, this.queued - 1);
+      if (this.mood !== 'off') this.sayNow(said, wrong ? null : ready, speed);
+    });
+  }
+  private turning = 0;
+  private turned: Promise<void> = Promise.resolve();
+  private anyLang = false;   // a pessoa pediu algo em outro idioma: fala como veio
+  /** Traduz para o idioma da conversa com a IA conectada ('' se não der). */
+  translate?: (text: string, lang: SpokenLang) => Promise<string>;
+  private asked = { text: '', told: Promise.resolve('') };
+  /** O mesmo texto no idioma da conversa ('' se a tradução não veio a tempo). A tela e a voz pedem o mesmo: traduz uma vez só. */
+  own(text: string): Promise<string> {
+    if (this.anyLang || spokenDone(text, this.lang) || !isForeign(text, this.lang)) return Promise.resolve(text);
+    if (this.asked.text !== text) {
+      const lang = this.lang;
+      const told = Promise.race([Promise.resolve(this.translate?.(text, lang)).catch(() => ''), new Promise<string>(ok => setTimeout(() => ok(''), 6000))])
+        .then(r => (r && !isForeign(r, lang) ? r : ''));
+      this.asked = { text, told };
+    }
+    return this.asked.told;
+  }
+  /** Pedido novo, falado ou digitado: a conversa segue no idioma dele. */
+  follow(text: string) { this.lang = detectSpokenLang(text, this.lang); this.anyLang = wantsOtherLang(text); }
+
+  private sayNow(text: string, ready: string | null, speed?: number) {
     const parts = toSpokenSentences(ready ?? text);
     if (!parts.length) return;
     const lang = ready ? this.lang : detectSpokenLang(parts.join(' '), this.lang, 3);

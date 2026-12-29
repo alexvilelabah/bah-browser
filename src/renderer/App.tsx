@@ -18,7 +18,7 @@ import { beatOf, pageNotes, untilReady } from './page-ready';
 import { chooseInList, findTextTarget, inPage, isPlainPage } from './page-probes';
 import { RepeatGuard } from './repeat-guard';
 import { asksForScreen, dropOpener, firstSearch, onlyWantsAnswer, searchQueryOf } from '../shared/voice-intent';
-import { SPOKEN_CHAT_NOTE, SPOKEN_REPLY_NOTE, SpeechStream, clearLangName, saidInNote } from '../shared/spoken-text';
+import { SPOKEN_CHAT_NOTE, SPOKEN_REPLY_NOTE, SpeechStream, clearLangName, saidInNote, translatePrompt, wantsOtherLang, type SpokenLang } from '../shared/spoken-text';
 import { ABOUT_BAH, asksWhatItDoes } from '../shared/about-bah';
 import { addRecentFiles, fileName, opensDirectly, pickRecentFile, recentFilesNote, splitOpenAfter, type RecentFile } from '../shared/recent-files';
 import { parseSongList, songListPrompt, SONG_LIST_TIMEOUT_MS } from '../shared/playlist-songs';
@@ -1358,6 +1358,12 @@ export default function App() {
     const ask = window.electronAPI?.aiChat(forMePrompt(h, sure), '', true, store.localSettings.enabled, undefined, undefined, undefined, undefined, true);
     const r: any = await Promise.race([Promise.resolve(ask).catch(() => null), new Promise(res => setTimeout(() => res(null), sure ? 9000 : 5000))]);
     return r && !r.error ? saysForMe(r.response, sure) : !sure;
+  };
+
+  /** O que ia ser falado saiu em outro idioma: a IA conectada diz o mesmo no da conversa. */
+  const sayIn = async (text: string, lang: SpokenLang): Promise<string> => {
+    const r: any = await window.electronAPI?.aiChat(translatePrompt(text, lang), '', true, store.localSettings.enabled, undefined, undefined, undefined, undefined, true);
+    return r && !r.error ? String(r.response || '').trim().replace(/^["“]|["”]$/g, '') : '';
   };
 
   /** "Quero um jogo de nave": criar um novo ou achar um pronto? Sem resposta rápida, segue como tarefa do navegador. */
@@ -3222,6 +3228,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   // "abandone esta página" e "entregue o que tiver" são para pesquisa travada.
                   const editing = step - lastFillStep <= 8;
                   const stuckOnUrl = stepsOnSameUrl >= 5 && !editing && !repeatGuard.progressing;
+                  const tellIn = wantsOtherLang(command) ? '' : opts?.spoken ? clearLangName(command) : replyLangName(command);
                   const prompt = [
                     readsOnce ? `${buildSiteRulesBlock()}\n` : '',
                     history, '',
@@ -3289,6 +3296,8 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     stuckOnUrl ? `STUCK: You have spent ${stepsOnSameUrl} steps on ${observation.url} without finishing. ABANDON this source NOW. Either: (a) navigate to a different site (Wikipedia, NotebookCheck, Wccftech), (b) use the data you already have in MEMORY and call report. Do NOT scroll or extract again on this page.` : '',
                     replanRequested && step >= 20 && !editing ? 'REPLAN: You have used 20+ steps. If you have ANY useful data in MEMORY, call report() with what you have. Better partial answer than no answer.' : '',
                     `[STEP ${step + 1}/${MAX_STEPS === Infinity ? '∞' : MAX_STEPS}] Choose exactly one tool action. If the goal is complete, return done or report.`,
+                    // Repetido no fim: depois de muitos passos a IA local esquecia o idioma e terminava em inglês.
+                    tellIn ? `Write "thought" and every word for the user in ${tellIn}.` : '',
                   ].filter(Boolean).join('\n');
                   // ── Tier routing ──────────────────────────────────────────────
                   // Text (DOM + OCR) is the default context; a screenshot travels only when the
@@ -5274,6 +5283,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
             makerSayRef={makerSayRef}
             onClassify={classifyIntent}
             onForMe={isForMe}
+            onTranslate={sayIn}
             onFetchHeadlines={fetchNewsHeadlines}
             // Aba anônima: sem o botão "Entrar no Google" (importaria a sessão pro perfil normal).
             onGoogleLogin={activeIncognito ? undefined : handleGoogleLogin}

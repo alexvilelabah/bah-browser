@@ -3,7 +3,7 @@ import type { ObservedState } from './page-executor';
 import { getLang, googleLocaleParams } from './i18n';
 import { aiMayRecord } from './incognito';
 import { wantsDownloadedFile } from '../shared/recent-files';
-import { pointsAtListed } from '../shared/voice-intent';
+import { asksToClick, pointsAtListed } from '../shared/voice-intent';
 
 export interface SiteShortcut {
   id: string;
@@ -245,7 +245,7 @@ export function getInitialShortcutAction(command: string): { action: { type: 'na
   // e-mail não conta como URL.)
   if (commandHasExplicitUrl(command)) return null;
 
-  const site = findShortcutForCommand(command) ?? inferShortcutFromIntent(command);
+  const site = findShortcutForCommand(command) ?? (asksToClick(command) ? null : inferShortcutFromIntent(command));
   if (!site) return null;
 
   const query = extractSearchQuery(command, site);
@@ -846,7 +846,7 @@ export function detectQuickAction(command: string, opts?: { forceImage?: boolean
     // 'atual/current' bare são seguros AQUI (família de vídeo não tem o risco de colisão
     // com "current events" que a de notícias tem) — "abre o vídeo atual" fala do que já
     // está tocando. 'quantos/how many' e "what X is playing" são perguntas de status.
-    const pageCue = /\b(desta|dessa|deste|desse|da\s+pagina|do\s+site|dessa\s+aba|this\s+page|the\s+page|current\s+(?:page|tab)|on\s+screen|atual|current)\b/.test(n)
+    const pageCue = asksToClick(command) || /\b(desta|dessa|deste|desse|da\s+pagina|do\s+site|dessa\s+aba|this\s+page|the\s+page|current\s+(?:page|tab)|on\s+screen|atual|current)\b/.test(n)
       || REFERS_TO_OPEN_ITEM.test(n)
       || /\b(quantos|quantas|how\s+many)\b/.test(n)
       || /\bwhat\s+\w+\s+is\s+playing\b|\bque\s+\w+\s+esta\s+tocando\b/.test(n);

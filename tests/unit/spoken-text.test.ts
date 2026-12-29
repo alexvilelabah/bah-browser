@@ -1,6 +1,7 @@
 import { test } from 'node:test';
+import { asksToClick } from '../../src/shared/voice-intent.ts';
 import assert from 'node:assert';
-import { ackPhrase, cleanForSpeech, detectSpokenLang, firstNameFrom, isEchoOf, isNoiseUtterance, isUnfinished, joinSpoken, isSpokenNo, nextWait, soundsLikeOrder, spokenDone, spokenThought, spokenTitle, toSpokenSentences, SpeechStream } from '../../src/shared/spoken-text.ts';
+import { ackPhrase, cleanForSpeech, detectSpokenLang, firstNameFrom, isEchoOf, isForeign, isNoiseUtterance, isUnfinished, joinSpoken, wantsOtherLang, isSpokenNo, nextWait, soundsLikeOrder, spokenDone, spokenThought, spokenTitle, toSpokenSentences, SpeechStream } from '../../src/shared/spoken-text.ts';
 
 test('idioma vem da frase; sem pista, vale o da interface', () => {
   assert.strictEqual(detectSpokenLang("Done! I created a playlist and it's playing now.", 'pt'), 'en');
@@ -133,4 +134,27 @@ test('junta as duas metades sem o "hum" do meio', () => {
   assert.equal(joinSpoken('Procura um.', 'Mouse sem fio'), 'Procura um Mouse sem fio');
   assert.equal(joinSpoken('', 'Toca Nirvana.'), 'Toca Nirvana.');
   assert.equal(joinSpoken('Procura um...', ''), 'Procura um');
+});
+
+test('aviso pronto do Bah nunca sai em inglês numa conversa em português', () => {
+  for (const s of ['Solve the captcha/verification manually in this tab. When you are done, click Continue so I can resume the task.',
+    'Log in or create the account manually on the site itself. I do not need to see your password. Once the page is logged in, click Continue so I can take it from here.',
+    'If you have access, sign in manually. Then click Continue. If you do not, stop the task or ask me to find another source.',
+    'filmes.example is asking for its app, an extension or SMS/2FA before showing the content. Handle it in this tab, then click Continue.'])
+    for (const l of ['pt', 'es'] as const) assert.equal(detectSpokenLang(spokenDone(s, l) || s, l, 3), l, s);
+  assert.equal(spokenDone('Some sites ask you to solve a captcha; this one has a paywall.', 'pt'), null);   // resposta da IA, não um pedido
+});
+test('percebe resposta no idioma errado, sem confundir título com idioma', () => {
+  assert.ok(isForeign('The movie is now playing on the page, enjoy it with your friends.', 'pt'));
+  assert.ok(!isForeign('Achei! Já está tocando Back to the Future, de 1985.', 'pt'));
+  assert.ok(!isForeign('Back to the Future', 'pt'));
+  assert.ok(!isForeign('The film is playing now, so sit back and enjoy it.', 'en'));
+  assert.ok(wantsOtherLang('como se diz isso em inglês?') && !wantsOtherLang('acha o filme De Volta para o Futuro'));
+});
+
+test('"clica no botão X" é clique na página, não um vídeo com esse nome', () => {
+  for (const c of ['Clica no botão assistir filme.', 'Aperta o botão de assistir', 'por favor clique em assistir filme', 'Click the watch video button', 'Haz clic en ver video', 'aperta o play'])
+    assert.ok(asksToClick(c), c);
+  for (const c of ['Abre um vídeo de gato', 'toca uma música do Pink Floyd', 'abre o trailer do filme Click'])
+    assert.ok(!asksToClick(c), c);
 });
