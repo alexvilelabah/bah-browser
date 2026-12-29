@@ -145,7 +145,7 @@ port.on('message', (e: any) => {
     else if (m.t === 'audio') hear(m.samples);
     else if (m.t === 'write') {
       const t0 = Date.now();
-      try { send({ t: 'written', id: m.id, text: transcribe(m.samples), ms: Date.now() - t0, seconds: m.samples.length / RATE }); }
+      try { send({ t: 'written', id: m.id, text: m.samples.length ? transcribe(m.samples) : '', ms: Date.now() - t0, seconds: m.samples.length / RATE }); }
       catch (err: any) { send({ t: 'written', id: m.id, error: String(err?.message || err) }); }
     }
     else if (m.t === 'reset') resetHearing();

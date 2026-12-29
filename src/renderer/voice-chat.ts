@@ -260,6 +260,7 @@ export class VoiceChat {
     else if (e.kind === 'talking') { if (this.half) this.hold('', e.on); if (e.on && !this.speaking) { this.set('hearing'); if (this.words) void this.liveWords(); } else { this.listening++; this.ear = []; if (this.mood === 'hearing') this.verdictBy = Date.now() + 1500; this.rest(); } }
     else if (e.kind === 'heard') {
       this.verdictBy = 0;
+      if (this.half) this.hold('');   // chegou mais um pedaço: a espera recomeça enquanto ele é conferido
       this.rest();
       const text = inOurLetters(String(e.text || '')).trim();
       const began = Date.now() - (Number(e.lasted) || 0) - 700;   // 700 = o silêncio que fecha a frase
@@ -285,8 +286,16 @@ export class VoiceChat {
   private hold(text: string, talking = false) {
     this.half = joinSpoken(this.half, text);
     if (this.halfTimer) clearTimeout(this.halfTimer);
-    this.halfTimer = setTimeout(() => { this.halfTimer = null; this.take(''); }, talking ? 30000 : THINKING_MS);   // voltou a falar: a conta só recomeça quando calar
+    this.halfTimer = setTimeout(() => void this.giveUp(), talking ? 30000 : THINKING_MS);   // voltou a falar: a conta só recomeça quando calar
     if (!talking) { this.rest(); if (text) this.mine(`${this.half.replace(/[.?!…]+$/, '')}…`, true); }   // as reticências dizem que ele está esperando o resto
+  }
+
+  /** Ninguém continuou a frase. Num computador lento o resto pode já ter sido dito e ainda estar na fila de ouvir:
+   *  um pedaço vazio passa por ela; se nesse tempo chegou alguma coisa, a espera já é outra. */
+  private async giveUp() {
+    const mine = this.halfTimer;
+    try { await api().voiceWrite(new Float32Array(0)); } catch { /* voz desligando */ }
+    if (this.halfTimer === mine && this.mood !== 'off') this.take('');
   }
 
   /** A frase está inteira: junta com o começo guardado e entrega. */

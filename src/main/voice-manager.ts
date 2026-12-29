@@ -85,7 +85,7 @@ export function setupVoiceManager(deps: { getMainWindow: () => Electron.BrowserW
           waiting.delete(m.id);
         }
         else if (m.t === 'written') {
-          if (!m.error) console.log(`[Voice] wrote ${m.seconds.toFixed(1)}s of speech in ${m.ms}ms`);
+          if (!m.error && m.seconds) console.log(`[Voice] wrote ${m.seconds.toFixed(1)}s of speech in ${m.ms}ms`);
           waiting.get(m.id)?.(m.error ? { ok: false, error: m.error } : { ok: true, text: m.text });
           waiting.delete(m.id);
         }
