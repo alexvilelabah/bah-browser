@@ -2,14 +2,14 @@ import { keepRunning } from '../keep-running';
 import { asksToMakeHere } from '../../shared/page-edit';
 import { chatParts } from '../../shared/chat-text';
 import { asksWhatItDoes } from '../../shared/about-bah';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { t, getLang, setLang, LANGS, Lang } from '../i18n';
 import { BrowserAction, formatAction } from '../page-executor';
 import { AISettings, LocalProvider, LocalSettings } from '../store';
 import { resolveVisionMode, type VisionMode } from '../../shared/vision';
 import { detectQuickAction, getInitialShortcutAction, commandHasExplicitUrl, opensKnownSite, pointsAtOpenScreen, vagueRequestKind } from '../site-knowledge';
 import { speak, stopSpeaking } from '../tts';
-import { VoiceChat, type VoiceMood } from '../voice-chat';
+import { VoiceChat, type Spoken, type VoiceMood } from '../voice-chat';
 import { Dictation } from '../dictation';
 import DictationBar from './DictationBar';
 import VoiceOrb from './VoiceOrb';
@@ -331,6 +331,11 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   const voiceRef = useRef<VoiceChat | null>(null);
   const heardRef = useRef<(text: string) => void>(() => {});
   const translateRef = useRef(onTranslate); translateRef.current = onTranslate;
+  const wordsFrom = useCallback((show: (s: Spoken) => void) => {
+    const v = voiceRef.current;
+    if (v) v.words = show;
+    return () => { if (v?.words === show) v.words = null; };
+  }, []);
   const heardWaitRef = useRef('');
   const heardNowRef = useRef(false);   // este pedido veio do microfone (com a voz ligada também dá pra digitar)
   useEffect(() => {
@@ -1066,7 +1071,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
       if (!pendingConfirm && onForMe) {
         const last = (...kinds: string[]) => { const f = [...feed].reverse().find(x => kinds.includes(x.kind)); return f && 'text' in f ? f.text : undefined; };
         const mine = await onForMe({ text, busy: loading, lastAsk: last('chat-user', 'task'), lastReply: last('chat-assistant', 'report'), quietFor: v?.quietFor }, !!v?.tabOnSpeakers).catch(() => !v?.tabOnSpeakers);
-        if (!mine) { console.debug('[Voice] ignored: not for Bah'); return; }
+        if (!mine) { v?.notForMe(); console.debug('[Voice] ignored: not for Bah'); return; }
       }
       if (voiceOn()) takeHeardRef.current(text);
     });
@@ -1883,7 +1888,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
         // O que precisa do olho ou do clique da pessoa (autorizar, plano, ajuda, erro) traz o chat de volta sozinho.
         const needsEyes = !!pendingConfirm || !!planPreview || !!manualHelp || showSettings || feed[feed.length - 1]?.kind === 'error';
         if (!voiceChatView && !needsEyes) return (
-          <VoiceStage mood={mood} level={level} spectrum={spectrum} onTap={tap} onStop={loading || chatLoading ? handleStop : undefined}
+          <VoiceStage mood={mood} level={level} spectrum={spectrum} words={wordsFrom} onTap={tap} onStop={loading || chatLoading ? handleStop : undefined}
             onChat={() => setVoiceChatView(true)} onOff={() => voiceRef.current?.stop()} />
         );
         return (

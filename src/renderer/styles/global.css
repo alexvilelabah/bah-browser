@@ -1897,7 +1897,7 @@ body {
 /* Só a voz: o painel inteiro escuro, com a esfera no meio (VoiceStage). */
 .agent-side-panel-host .voice-stage {
   position:absolute; inset:0; z-index:60; display:flex; flex-direction:column; align-items:center; justify-content:center;
-  background:#050505; border-radius:inherit; animation:stageIn .35s var(--ease);
+  container-type:inline-size; background:#050505; border-radius:inherit; animation:stageIn .35s var(--ease);
 }
 .agent-side-panel-host .voice-stage .voice-orb { animation:none; margin:auto; width:100%; flex-direction:column-reverse; transform:translateY(-14px); }
 .agent-side-panel-host .voice-stage .voice-orb canvas { width:min(100%, 400px) !important; height:auto !important; aspect-ratio:1; }
@@ -1906,6 +1906,26 @@ body {
 .agent-side-panel-host .voice-stage .voice-orb-label { font-size:15px; letter-spacing:.02em; margin:0 0 -28px; color:#7fb8a2; transition:color .3s; z-index:1; }
 .agent-side-panel-host .voice-stage .voice-orb.thinking .voice-orb-label { color:#a9efd0; animation:orbThink 1.8s ease-in-out infinite; }
 .agent-side-panel-host .voice-stage .voice-orb.tab-sound .voice-orb-label, .agent-side-panel-host .voice-stage .voice-orb.building .voice-orb-label { color:#6f8a80; }
+.agent-side-panel-host .voice-stage.telling .voice-orb-label { opacity:0; }
+/* As palavras (VoiceWords): em cima o que o Bah diz, embaixo o que a pessoa fala. Mesma luz do anel: branco, com pouca névoa. */
+.agent-side-panel-host .voice-words { position:absolute; left:0; right:0; display:grid; justify-items:center; padding:0 26px; text-align:center; pointer-events:none; }
+.agent-side-panel-host .voice-words.bah { top:34px; bottom:calc(50% + min(50cqw, 200px) - 14px); align-items:end; }
+.agent-side-panel-host .voice-words.me { top:calc(50% + min(50cqw, 200px) - 40px); bottom:64px; align-items:start; }
+.agent-side-panel-host .voice-words p {
+  grid-area:1/1; margin:0; max-width:520px; text-wrap:balance; font-family:'Segoe UI Variable Display','SF Pro Display','Inter',system-ui,sans-serif;
+  font-size:23px; line-height:1.32; font-weight:350; letter-spacing:-.005em; color:#f4fffa; text-shadow:0 0 5px rgba(214,255,238,.5), 0 0 16px rgba(110,231,183,.34);
+}
+.agent-side-panel-host .voice-words p.large { font-size:27px; line-height:1.26; }
+.agent-side-panel-host .voice-words p.small { font-size:20px; line-height:1.36; }
+.agent-side-panel-host .voice-words.me p { font-size:17px; line-height:1.42; font-weight:400; opacity:.82; }
+.agent-side-panel-host .voice-words p.leaving { animation:pageOut .32s ease-out forwards; }
+.agent-side-panel-host .voice-words span { --move:1; display:inline-block; animation:wordIn .55s cubic-bezier(.2,.7,.2,1) var(--in) both; }
+.agent-side-panel-host .voice-words span.melts { animation:wordIn .55s cubic-bezier(.2,.7,.2,1) var(--in) both, wordOut 1.1s ease-in var(--out) forwards; }
+@keyframes wordIn { from { opacity:0; filter:blur(8px); transform:translateY(calc(var(--move) * 7px)); } }
+@keyframes wordOut { 45% { opacity:.6; } to { opacity:0; filter:blur(11px); transform:translate(calc(var(--move) * var(--drift)), calc(var(--move) * -16px)) scale(calc(1 + var(--move) * .08)); } }
+@keyframes pageOut { to { opacity:0; filter:blur(9px); } }
+/* Quem desligou as animações do sistema não quer coisa se mexendo; surgir e se desfazer no lugar pode. */
+@media (prefers-reduced-motion: reduce) { .agent-side-panel-host .voice-words span { --move:0; } }
 .agent-side-panel-host .voice-stage .voice-orb-plain { width:230px; height:230px; margin:60px; }
 @keyframes orbThink { 0%, 100% { opacity:.5; } 50% { opacity:1; } }
 .agent-side-panel-host .voice-stage-row { position:absolute; bottom:18px; left:0; right:0; display:flex; justify-content:center; gap:8px; flex-wrap:wrap; padding:0 12px; }

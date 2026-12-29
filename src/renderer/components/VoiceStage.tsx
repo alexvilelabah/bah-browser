@@ -1,14 +1,18 @@
 import React from 'react';
 import VoiceOrb, { type OrbMood } from './VoiceOrb';
+import { VoiceWords, useSpoken, type WordsFrom } from './VoiceWords';
 import { t } from '../i18n';
 
-/** Conversa por voz em tela cheia no painel: tudo escuro e só a esfera, que se mexe com a fala. */
-export default function VoiceStage({ mood, level, spectrum, onTap, onStop, onChat, onOff }: {
-  mood: OrbMood; level: () => number; spectrum: (bands: Float32Array) => void; onTap: () => void; onStop?: () => void; onChat: () => void; onOff: () => void;
+/** Conversa por voz em tela cheia no painel: tudo escuro, o anel que se mexe com a fala, e as palavras em volta dele. */
+export default function VoiceStage({ mood, level, spectrum, words, onTap, onStop, onChat, onOff }: {
+  mood: OrbMood; level: () => number; spectrum: (bands: Float32Array) => void; words?: WordsFrom; onTap: () => void; onStop?: () => void; onChat: () => void; onOff: () => void;
 }) {
+  const { bah, me } = useSpoken(words);
   return (
-    <div className="voice-stage" data-testid="voice-stage">
+    <div className={`voice-stage${bah.length ? ' telling' : ''}`} data-testid="voice-stage">
+      <VoiceWords by="bah" pages={bah} />
       <VoiceOrb big mood={mood} level={level} spectrum={spectrum} label={t(`orb.${mood}`)} onClick={onTap} />
+      <VoiceWords by="me" pages={me} />
       <div className="voice-stage-row">
         <button type="button" data-testid="voice-stage-chat" onClick={onChat}>{t('stage.chat')}</button>
         {onStop && <button type="button" data-testid="voice-stage-stop" onClick={onStop}>{t('stage.stop')}</button>}

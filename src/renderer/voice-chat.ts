@@ -12,6 +12,9 @@ import { ackPhrase, ackPhrases, detectSpokenLang, firstNameFrom, isEchoOf, isNoi
 /** off · loading · listening (à espera) · hearing (você está falando) · speaking · tab-sound (uma aba toca som). */
 export type VoiceMood = 'off' | 'loading' | 'listening' | 'hearing' | 'speaking' | 'tab-sound' | 'building';
 
+/** O que está sendo dito, para escrever na tela. `ms`: quanto dura a fala. `live`: a pessoa ainda não terminou. Texto vazio apaga. */
+export interface Spoken { by: 'bah' | 'me'; text: string; ms?: number; live?: boolean }
+
 const api = () => (window as any).electronAPI;
 const WORKLET = `registerProcessor('bah-mic', class extends AudioWorkletProcessor {
   constructor() { super(); this.buf = new Float32Array(1600); this.n = 0; }
@@ -40,6 +43,13 @@ export function loudness(a: Float32Array): number {
   for (let i = 0; i < a.length; i++) sum += a[i] * a[i];
   const db = 10 * Math.log10(sum / (a.length || 1) + 1e-9);
   return Math.max(0, Math.min(1, (db + 50) / 38));
+}
+
+function join(chunks: Float32Array[]): Float32Array {
+  const all = new Float32Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  return all;
 }
 
 const THINKING_MS = 2500;   // parou no meio da frase: quanto espera pelo resto, além do silêncio que fecha a frase
@@ -109,6 +119,39 @@ export class VoiceChat {
   private onError: (e: string) => void;
   constructor(onHeard: (text: string) => void, onMood: (m: VoiceMood) => void, onError: (e: string) => void) {
     this.onHeard = onHeard; this.onMood = onMood; this.onError = onError;
+  }
+
+  /** Só com a tela da voz aberta: sem ela, nem transcreve enquanto a pessoa fala. */
+  words: ((s: Spoken) => void) | null = null;
+  private mine(text: string, live = false) { this.words?.({ by: 'me', text, live }); }
+  /** A frase não era com ele: tira da tela. */
+  notForMe() { this.mine(''); }
+
+  private ear: Float32Array[] = [];   // o microfone desta frase; à espera, só o último instante (o começo dela)
+  private listening = 0;              // muda a cada frase: transcrição atrasada não volta para a tela
+  private toEngine(chunk: Float32Array) {
+    api().voiceAudio(chunk);
+    if (!this.words) return;
+    this.ear.push(chunk);
+    if (this.mood !== 'hearing' && this.ear.length > 8) this.ear.shift();
+  }
+  /** As palavras na hora: ouve de novo o que já foi dito, enquanto a pessoa fala. Com som na aba não, porque sairia a letra da música. */
+  private async liveWords() {
+    const now = ++this.listening;
+    let seen = 0, top = 0, pause = 250;
+    const going = () => now === this.listening && this.mood === 'hearing' && !!this.words && !this.tabSound;
+    while (going()) {
+      await new Promise(r => setTimeout(r, pause));
+      const n = this.ear.length, fresh = this.ear.slice(-3).map(loudness);
+      top = Math.max(top, ...fresh);
+      // Calou: o processador fica livre para a transcrição que vale. Frase muito comprida: a tela espera o fim.
+      if (!going() || n - seen < 3 || n > 200 || Math.max(...fresh) < top * 0.5) continue;
+      const t0 = Date.now(), r = await api().voiceWrite(join(this.ear)).catch(() => null);
+      seen = n;
+      pause = Math.max(250, Math.min(1000, Date.now() - t0));
+      const text = r?.ok ? inOurLetters(String(r.text || '')).trim() : '';
+      if (text && going() && !isNoiseUtterance(text)) this.mine(joinSpoken(this.half.replace(/[.?!…]+$/, ''), text), true);
+    }
   }
 
   private set(m: VoiceMood) { if (m !== this.mood) { this.mood = m; this.onMood(m); } }
@@ -214,16 +257,16 @@ export class VoiceChat {
     if (this.mood === 'off' || this.mood === 'loading') { if (e.kind === 'tab-sound' && this.mood === 'loading') this.tabs(e); return; }
     if (e.kind === 'tab-sound') { this.tabs(e); this.rest(); }
     else if (e.kind === 'ask-program') { this.waiting(false); this.say('⚠️ Download question'); }
-    else if (e.kind === 'talking') { if (this.half) this.hold('', e.on); if (e.on && !this.speaking) this.set('hearing'); else { if (this.mood === 'hearing') this.verdictBy = Date.now() + 1500; this.rest(); } }
+    else if (e.kind === 'talking') { if (this.half) this.hold('', e.on); if (e.on && !this.speaking) { this.set('hearing'); if (this.words) void this.liveWords(); } else { this.listening++; this.ear = []; if (this.mood === 'hearing') this.verdictBy = Date.now() + 1500; this.rest(); } }
     else if (e.kind === 'heard') {
       this.verdictBy = 0;
       this.rest();
       const text = inOurLetters(String(e.text || '')).trim();
       const began = Date.now() - (Number(e.lasted) || 0) - 700;   // 700 = o silêncio que fecha a frase
       // Eco só no rabo da fala. Depois disso, repetir as palavras dele é RESPOSTA ("o peso ou a história?" "a história").
-      if (isNoiseUtterance(text)) { if (this.half) { this.halfParts++; this.hold(''); } return; }   // "hum…" no meio da frase: ainda está pensando
-      if (began < this.echoUntil && isEchoOf(text, this.recentlySaid())) return;
-      if (await this.fromTab(text, Number(e.lasted) || 0)) return;
+      if (isNoiseUtterance(text)) { if (this.half) { this.halfParts++; this.hold(''); } else this.mine(''); return; }   // "hum…" no meio da frase: ainda está pensando
+      if (began < this.echoUntil && isEchoOf(text, this.recentlySaid())) { this.mine(this.half, !!this.half); return; }
+      if (await this.fromTab(text, Number(e.lasted) || 0)) { this.mine(this.half, !!this.half); return; }
       if (this.mood as VoiceMood === 'off') return;
       // As duas metades ouvidas juntas valem mais que a soma, desde que sejam exatamente os pedaços aceitos aqui
       // (um pedaço da música descartado acima não pode voltar de carona).
@@ -243,7 +286,7 @@ export class VoiceChat {
     this.half = joinSpoken(this.half, text);
     if (this.halfTimer) clearTimeout(this.halfTimer);
     this.halfTimer = setTimeout(() => { this.halfTimer = null; this.take(''); }, talking ? 30000 : THINKING_MS);   // voltou a falar: a conta só recomeça quando calar
-    if (!talking) this.rest();
+    if (!talking) { this.rest(); if (text) this.mine(`${this.half.replace(/[.?!…]+$/, '')}…`, true); }   // as reticências dizem que ele está esperando o resto
   }
 
   /** A frase está inteira: junta com o começo guardado e entrega. */
@@ -257,6 +300,7 @@ export class VoiceChat {
     const before = this.lang;
     this.follow(text);
     const changed = before !== this.lang;
+    this.mine(text);
     this.onHeard(text);
     if (changed) this.warmAcks();   // depois: o "já vou" deste pedido passa na frente
   }
@@ -296,7 +340,7 @@ export class VoiceChat {
 
   private fromMic(chunk: Float32Array) {
     if (this.deaf || (this.making && !this.myWord)) return;
-    if (!this.speaking) { if (!(this.tabSound && this.tabState === 'cut')) api().voiceAudio(chunk); return; }   // no corte, quem manda é o microfone já limpo
+    if (!this.speaking) { if (!(this.tabSound && this.tabState === 'cut')) this.toEngine(chunk); return; }   // no corte, quem manda é o microfone já limpo
     this.held.push(chunk);
     if (this.held.length > 6) this.held.shift();
     if (!this.playing || !this.meter) return;
@@ -306,7 +350,7 @@ export class VoiceChat {
     const start = this.held;
     this.cancelSpeech();
     this.echoUntil = Date.now() + 300;   // o começo guardado ainda tem eco misturado
-    for (const c of start) api().voiceAudio(c);
+    for (const c of start) this.toEngine(c);
   }
 
   private recentlySaid(): string {
@@ -391,7 +435,7 @@ export class VoiceChat {
         if (!this.speaking) { this.gate.begin(); this.held = []; api().voiceReset(); this.speaking = 1; }
         this.rest();
         next = i + 1 < parts.length ? api().voiceSay(parts[i + 1], lang, speed) : null;
-        if (a?.ok) { this.said.push({ text: parts[i], until: Date.now() + (a.samples.length / a.sampleRate) * 1000 + 20000 }); await this.play(a.samples, a.sampleRate); }
+        if (a?.ok) { this.said.push({ text: parts[i], until: Date.now() + (a.samples.length / a.sampleRate) * 1000 + 20000 }); await this.play(a.samples, a.sampleRate, parts[i]); }
         else console.warn('[Voice]', a?.error);
       }
       if (turn === this.turn && this.queued < 2) await new Promise(r => setTimeout(r, 400));   // eco da sala e atraso da placa de som
@@ -406,7 +450,7 @@ export class VoiceChat {
     });
   }
 
-  private play(samples: Float32Array, rate: number): Promise<void> {
+  private play(samples: Float32Array, rate: number, text: string): Promise<void> {
     const ctx = this.out;
     if (!ctx || !samples?.length) return Promise.resolve();
     return new Promise(resolve => {
@@ -419,10 +463,12 @@ export class VoiceChat {
       src.onended = end;
       this.playing = src;
       src.start();
+      this.words?.({ by: 'bah', text, ms: buf.duration * 1000 });
     });
   }
 
   cancelSpeech() {
+    this.words?.({ by: 'bah', text: '' });
     this.turn++;
     this.speaking = this.queued = 0;
     this.held = [];
