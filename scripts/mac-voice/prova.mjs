@@ -109,7 +109,8 @@ try {
   const t1 = Date.now(); let on = false;
   for (let i = 0; i < 150 && !on; i++) { await wait(400); on = await u.js(`!!document.querySelector('.voice-orb.listening')`); }
   check('a voz liga', on, `${((Date.now() - t1) / 1000).toFixed(1)} s`);
-  await wait(1200); await u.shot('1-ouvindo');
+  console.log('quadros por segundo:', await u.js(`new Promise(r=>{let n=0;const t=performance.now(),f=()=>{n++;performance.now()-t<2000?requestAnimationFrame(f):r(Math.round(n/2))};requestAnimationFrame(f);setTimeout(()=>r('parado: '+n+' em 4 s'),4000)})`), await u.js('document.visibilityState'));
+  await u.shot('1-ouvindo');
   const words = by => u.js(`[...document.querySelectorAll('[data-testid=voice-words-${by}] p:not(.leaving)')].map(p=>p.innerText).join(' / ')`);
   for (const [file, expect] of [['pergunta.wav', /capital da austr[aá]lia/i], ['conta.wav', /(?:2|dois) (?:mais|\+) (?:2|dois)/i]]) {
     const before = +await u.js('window.__out.length'); let mine = '', live = 0, bah = '', shots = 0, quiet = 0, n = before;
