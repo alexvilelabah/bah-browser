@@ -83,7 +83,7 @@ async function answerMac(yes) {
   return /^\d/.test(left) ? `clicou em ${px},${py} e a janelinha ${at} continua (${moved})` : `respondi em ${px},${py}`;
 }
 /** O que o macOS decidiu sobre o microfone. */
-const tcc = name => fs.writeFileSync(path.join(OUT, name), sh(`ps ax | grep -i "[N]otificationCenter\\|[t]ccd"; /usr/bin/log show --last 2m --style compact --info --predicate 'subsystem == "com.apple.TCC" AND (eventMessage CONTAINS[c] "vilelalab" OR eventMessage CONTAINS[c] "prompt" OR eventMessage CONTAINS[c] "kTCCServiceMicrophone")' | tail -400`, 90000));
+const tcc = name => fs.writeFileSync(path.join(OUT, name), sh(`ps ax | grep -i "[N]otificationCenter\\|[t]ccd"; /usr/bin/log show --last 2m --style compact --info --predicate 'subsystem == "com.apple.TCC" AND eventMessage CONTAINS "kTCCServiceMicrophone" AND (eventMessage CONTAINS "PROMPT" OR eventMessage CONTAINS "display_prompt" OR eventMessage CONTAINS "Handling")' | tail -400`, 90000));
 setTimeout(() => { check('terminou no tempo', false); screen('preso'); fs.writeFileSync(path.join(OUT, 'resultado.txt'), 'PRESO'); process.exit(1); }, 11 * 60000).unref();
 
 async function connect() {
@@ -132,10 +132,12 @@ try {
   check('botões da janela sem cobrir a aba', mac ? bar.left >= 74 && !bar.win : bar.left < 10 && bar.win, JSON.stringify(bar));
   await wait(1500); screen('botoes');
   if (mac) {
-    await u.js(`document.documentElement.requestFullscreen()`); await wait(4000); screen('tela-cheia');
-    check('tela cheia: as abas usam o canto', +(await u.js(`document.querySelector('.tab-bar').getBoundingClientRect().left`)) < 10);
-    await u.js(`document.exitFullscreen()`); await wait(4000); screen('voltou-da-tela-cheia');
-    check('saiu da tela cheia: o espaço volta', +(await u.js(`document.querySelector('.tab-bar').getBoundingClientRect().left`)) >= 74);
+    const left = () => u.js(`document.querySelector('.tab-bar').getBoundingClientRect().left`);
+    const becomes = async ok => { for (let i = 0; i < 40; i++) { if (ok(+(await left()))) return true; await wait(500); } return false; };
+    await u.js(`document.documentElement.requestFullscreen()`);
+    check('tela cheia: as abas usam o canto', await becomes(x => x < 10)); await wait(2500); screen('tela-cheia');
+    await u.js(`document.exitFullscreen()`);
+    check('saiu da tela cheia: o espaço volta', await becomes(x => x >= 74)); await wait(2500); screen('voltou-da-tela-cheia');
   }
 
   const mood = () => u.js(`(document.querySelector('.voice-stage .voice-orb')||{className:'desligada'}).className`);

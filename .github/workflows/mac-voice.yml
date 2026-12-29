@@ -14,7 +14,7 @@ permissions:
 
 env:
   # Só mudou o teste: usa o .dmg já gerado nesta rodada. Vazio = gera de novo.
-  DMG_RUN: '52612592613'
+  DMG_RUN: ''
 
 concurrency:
   group: mac-voice-test
@@ -97,6 +97,17 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" /Applications/Bah.app/Contents/Info.plist
       - name: Prova da voz
         run: node scripts/mac-voice/prova.mjs /Applications/Bah.app "$RUNNER_TEMP/perfil" "$PWD/provas"
+      - name: Esta máquina mostra a pergunta do microfone? (programa mínimo, sem o Bah)
+        if: ${{ !cancelled() }}
+        run: |
+          A=$RUNNER_TEMP/Mic.app; mkdir -p "$A/Contents/MacOS" provas
+          swiftc scripts/mac-voice/mic.swift -o "$A/Contents/MacOS/Mic"
+          P="$A/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string test.mic" -c "Add :CFBundleExecutable string Mic" -c "Add :CFBundlePackageType string APPL" -c "Add :NSMicrophoneUsageDescription string Test" "$P"
+          codesign -s - --force "$A"
+          open -n "$A" --stdout "$PWD/provas/mic.txt" --stderr "$PWD/provas/mic.txt"
+          sleep 8; /usr/sbin/screencapture -x provas/mic.png; pgrep -l UserNotificationCenter || echo "nenhuma janelinha do sistema aberta"
+          sleep 20; cat provas/mic.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
