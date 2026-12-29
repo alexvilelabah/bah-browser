@@ -87,6 +87,32 @@ test('formatBytes: MB/GB com o separador do idioma', () => {
   assert.strictEqual(formatBytes(undefined), '');
 });
 
+test('formatBytes: carries rounded sizes to the next unit', () => {
+  const MB = 1024 ** 2, GB = 1024 ** 3;
+  assert.strictEqual(formatBytes(MB - 513), '1023 KB');
+  assert.strictEqual(formatBytes(MB - 512), '1,0 MB');
+  assert.strictEqual(formatBytes(1048570), '1,0 MB');
+  assert.strictEqual(formatBytes(1048575, '.'), '1.0 MB');
+  assert.strictEqual(formatBytes(MB), '1,0 MB');
+  assert.strictEqual(formatBytes(GB - MB / 2 - 1), '1023 MB');
+  assert.strictEqual(formatBytes(GB - MB / 2), '1,0 GB');
+  assert.strictEqual(formatBytes(1073741000), '1,0 GB');
+  assert.strictEqual(formatBytes(1073741823), '1,0 GB');
+  assert.strictEqual(formatBytes(GB), '1,0 GB');
+  assert.strictEqual(formatBytes(3 * GB, '.'), '3.0 GB');
+  assert.strictEqual(formatBytes(512), '1 KB');
+  assert.strictEqual(formatBytes(-1), '');
+  assert.strictEqual(formatBytes(0), '');
+});
+
+test('buildVideoChoices: a media file near the MB boundary is formatted in MB', () => {
+  const c = buildVideoChoices({ formats: [
+    { vcodec: 'avc1', acodec: 'aac', width: 1280, height: 720, filesize: 1048570 },
+  ] });
+  assert.strictEqual(c.choices[0].approxBytes, 1048570);
+  assert.strictEqual(formatBytes(c.choices[0].approxBytes, '.'), '1.0 MB');
+});
+
 test('PartsProgress: vídeo e áudio somam numa barra só, sem voltar pra trás', () => {
   const p = new PartsProgress(100);
   p.update('299', 50, 80);
