@@ -10,6 +10,11 @@ on:
 
 permissions:
   contents: read
+  actions: read   # reaproveitar o .dmg de outra rodada
+
+env:
+  # Só mudou o teste: usa o .dmg já gerado nesta rodada. Vazio = gera de novo.
+  DMG_RUN: '52612592613'
 
 concurrency:
   group: mac-voice-test
@@ -17,6 +22,7 @@ concurrency:
 
 jobs:
   dmg:
+    if: contains(github.event.head_commit.message, '[dmg]')
     strategy:
       fail-fast: false
       matrix:
@@ -57,7 +63,7 @@ jobs:
 
   voice:
     needs: dmg
-    if: always()
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -79,6 +85,8 @@ jobs:
         with:
           name: dmg-${{ matrix.arch }}
           path: dmg
+          run-id: ${{ env.DMG_RUN || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Instalar pelo .dmg
         run: |
           sw_vers; uname -m

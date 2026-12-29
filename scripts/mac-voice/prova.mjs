@@ -52,32 +52,47 @@ function launch(byMac = bundle) {
   for (const x of [app.stdout, app.stderr]) x.on('data', d => { said += d; log.write(d); });
   const me = app; me.on('exit', (c, x) => { if (app === me) gone = `${c ?? x}`; });
 }
+const sh = (cmd, ms = 30000) => { try { return execFileSync('/bin/bash', ['-c', cmd], { timeout: ms, maxBuffer: 1 << 26 }).toString().trim(); } catch (e) { return `erro: ${String(e.stderr || e.message).slice(0, 300)}`; } };
 async function quit() {
   const old = app; app = null;
-  if (bundle) try { execFileSync('/usr/bin/pkill', ['-f', `user-data-dir=${PROFILE}`]); } catch { /* já fechou */ }
-  old?.kill(); await wait(2500);
+  if (bundle) {
+    // Fechado de verdade: enquanto o anterior está saindo, um segundo Bah só entrega o recado a ele e fecha.
+    sh(`pkill -f "user-data-dir=${PROFILE}"; for i in $(seq 20); do pgrep -f "user-data-dir=${PROFILE}" >/dev/null || exit 0; sleep 0.5; done; pkill -9 -f "user-data-dir=${PROFILE}"; sleep 1; true`);
+  }
+  old?.kill(); await wait(1500);
   if (appLog) { said += fs.readFileSync(appLog, 'utf8'); appLog = ''; }
 }
 /** Responde a janelinha do microfone do macOS, como a pessoa faria. Só existe nesta máquina de teste, que é apagada no fim. */
 async function answerMac(yes) {
   const script = `tell application "System Events"
-    repeat 20 times
-      repeat with p in (every process whose name is "UserNotificationCenter" or name is "SecurityAgent" or name is "CoreServicesUIAgent")
+    set seen to ""
+    repeat 15 times
+      repeat with p in (every process whose name is "UserNotificationCenter")
         repeat with w in windows of p
-          repeat with b in buttons of w
-            if name of b is in {${yes ? '"Allow", "OK"' : '"Don’t Allow", "Don\'t Allow"'}} then
-              click b
-              return "respondi " & (name of p)
-            end if
+          set seen to seen & "[janela]"
+          repeat with e in (entire contents of w)
+            try
+              if class of e is button then
+                set n to (name of e) as text
+                set seen to seen & n & "|"
+                if n is in {${yes ? '"Allow", "OK"' : '"Don’t Allow", "Don\'t Allow"'}} then
+                  click e
+                  return "respondi " & n
+                end if
+              end if
+            end try
           end repeat
         end repeat
       end repeat
-      delay 0.5
+      delay 0.6
     end repeat
-    return "não achei; janelas: " & (name of every process whose (count of windows) > 0)
+    return "não achei: " & seen
   end tell`;
-  try { return execFileSync('/usr/bin/osascript', ['-e', script], { timeout: 40000 }).toString().trim(); } catch (e) { return 'erro: ' + String(e.stderr || e.message).slice(0, 200); }
+  try { return execFileSync('/usr/bin/osascript', ['-e', script], { timeout: 60000 }).toString().trim(); } catch (e) { return 'erro: ' + String(e.stderr || e.message).slice(0, 300); }
 }
+/** O que o macOS decidiu sobre o microfone. */
+const tcc = name => fs.writeFileSync(path.join(OUT, name), sh(`ps ax | grep -i "[N]otificationCenter\\|[t]ccd"; /usr/bin/log show --last 2m --style compact --info --predicate 'subsystem == "com.apple.TCC" AND (eventMessage CONTAINS[c] "vilelalab" OR eventMessage CONTAINS[c] "prompt" OR eventMessage CONTAINS[c] "kTCCServiceMicrophone")' | tail -400`, 90000));
+setTimeout(() => { check('terminou no tempo', false); screen('preso'); fs.writeFileSync(path.join(OUT, 'resultado.txt'), 'PRESO'); process.exit(1); }, 11 * 60000).unref();
 
 async function connect() {
   for (let i = 0; i < 90; i++) {
@@ -89,7 +104,7 @@ async function connect() {
       let id = 0; const waiting = {};
       ws.onmessage = e => { const m = JSON.parse(e.data); if (m.method === 'Runtime.consoleAPICalled') log.write(`[tela] ${m.params.args.map(a => a.value ?? a.description).join(' ')}\n`); waiting[m.id]?.(m.result || m.error); };
       const call = (method, params = {}) => new Promise(r => { waiting[++id] = r; ws.send(JSON.stringify({ id, method, params })); });
-      const js = async expression => { const r = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }); return r.result?.value ?? r.exceptionDetails?.exception?.description; };
+      const js = async expression => { const r = await Promise.race([call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }), wait(90000).then(() => ({ result: { value: 'TRAVOU' } }))]); return r.result?.value ?? r.exceptionDetails?.exception?.description; };
       await call('Runtime.enable');
       return { js, shot: async n => { const s = await call('Page.captureScreenshot', { format: 'png' }); if (s.data) fs.writeFileSync(path.join(OUT, `${n}.png`), Buffer.from(s.data, 'base64')); } };
     }
@@ -137,6 +152,7 @@ try {
   let byMac = bundle;
   if (bundle) {
     await press(); await wait(3000); screen('pergunta-do-mac');
+    tcc('macos-microfone.log');
     const no = await answerMac(false); console.log('disse não:', no);
     const told = () => u.js(`(document.body.innerText.match(/[^\\n]*(?:usar o microfone|Permission denied)[^\\n]*/)||[''])[0]`);
     const took = await until(told, 20);
@@ -149,7 +165,7 @@ try {
     launch(byMac); u = await connect(); await wait(5000);
     if (byMac) {
       await press(); await wait(3000);
-      console.log('disse sim:', await answerMac(true));
+      console.log('disse sim:', await answerMac(true)); tcc('macos-microfone-2.log');
       const on = await until(async () => /listening/.test(await mood()), 60);
       check('disse sim ao microfone: a voz liga com o microfone de verdade', !!on, `${on} s`);
       await wait(1000); screen('disse-sim');
