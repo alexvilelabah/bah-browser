@@ -31,7 +31,7 @@ export function setupVoiceFiles(deps: { getMainWindow: () => Electron.BrowserWin
   const engine = engineItem(process.platform, process.arch, host);
   const enginePath = engine ? path.join(deps.dir, engine.unpack!, ENGINE_FILE) : '';
   // No Mac ainda não: ninguém testou, e são 1 GB de download.
-  const supported = () => process.platform !== 'darwin' && !!engine && fs.existsSync(vad);
+  const supported = () => (process.platform !== 'darwin' || process.env.BAH_VOICE_MAC === '1') && !!engine && fs.existsSync(vad);
   const roots = () => [...(saved.dirs || []), deps.dir];
   const found = () => findVoice(roots(), saved.kind);
   const files = (): EngineFiles | null => {
