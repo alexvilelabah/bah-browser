@@ -51,6 +51,7 @@ import MakerPanel, { MAKER_BAR } from './components/MakerPanel';
 import { onlyThisProduct } from '../shared/price-match';
 import { addressIn, homeIfNamed, newTabRequest, videoTabOrder, type TabRequest } from '../shared/tab-request';
 import { asksToBuild, buildOrFind, mightAskToBuild, saysBuild, asksToChange, asksToOpenCreation, asksToPause, asksToSave, asksToStop, creationIdOf, creationUrl } from '../shared/maker';
+import { chosenFrom, findVisited, keywords, pickPrompt, pickedNumber, siteOf, visitedRequest, wantsOther, type Visit, type VisitedRequest } from '../shared/visited';
 import { searchUrlFor, isNewTabPage, onSearchEngineChange, syncSearchEngineToMain } from './search-engine';
 import BookmarksBar from './components/BookmarksBar';
 import SiteIcon from './components/SiteIcon';
@@ -973,7 +974,7 @@ export default function App() {
   }, []);
 
   // ── Histórico de navegação (alimenta o autocomplete da barra + tela Ctrl+H) ──
-  const historyRef = useRef<Array<{ url: string; title: string; ts: number }>>([]);
+  const historyRef = useRef<Visit[]>([]);
   // Transcrição (legenda) de vídeo do YouTube em cache por id — alimenta o chat ('' = sem legenda).
   const transcriptCacheRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
@@ -1015,14 +1016,39 @@ export default function App() {
     if (zoomBadgeTimer.current) clearTimeout(zoomBadgeTimer.current);
     zoomBadgeTimer.current = setTimeout(() => setZoomBadge(null), 1400);
   }, []);
+  // Uma página muda endereço, nome e pedido em sequência: grava uma vez só, um instante depois (e ao fechar).
+  const historySaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flushHistory = useCallback(() => {
+    if (!historySaveRef.current) return;
+    clearTimeout(historySaveRef.current); historySaveRef.current = null;
+    try { localStorage.setItem('history.v1', JSON.stringify(historyRef.current)); } catch {}
+  }, []);
+  const saveHistory = useCallback(() => { historySaveRef.current ??= setTimeout(flushHistory, 800); }, [flushHistory]);
+  useEffect(() => { window.addEventListener('pagehide', flushHistory); return () => window.removeEventListener('pagehide', flushHistory); }, [flushHistory]);
   const recordHistory = useCallback((url: string, title?: string) => {
     if (!/^https?:\/\//i.test(url)) return;
     const list = historyRef.current;
     const prev = list.find(h => h.url === url);
-    const entry = { url, title: (title || prev?.title || url).slice(0, 120), ts: Date.now() };
-    historyRef.current = [entry, ...list.filter(h => h.url !== url)].slice(0, 1000);
-    try { localStorage.setItem('history.v1', JSON.stringify(historyRef.current)); } catch {}
-  }, []);
+    const entry: Visit = { url, title: (title || prev?.title || url).slice(0, 120), ts: Date.now(), ...(prev?.ask ? { ask: prev.ask } : {}) };
+    historyRef.current = [entry, ...list.filter(h => h.url !== url)].slice(0, 3000);
+    saveHistory();
+  }, [saveHistory]);
+  /** Site que troca de página sem recarregar (YouTube) só diz o nome depois: sem isto ficava guardado o endereço no lugar dele. */
+  const retitleHistory = useCallback((url: string, title: string) => {
+    const visit = historyRef.current.slice(0, 40).find(h => h.url === url);
+    const name = title.slice(0, 120);
+    if (!visit || !name || visit.title === name || Date.now() - visit.ts > 60_000) return;   // depois disso é contador ou aviso piscando no título
+    visit.title = name;
+    saveHistory();
+  }, [saveHistory]);
+  /** A IA chegou nesta página atendendo um pedido: guarda o pedido junto dela, para achar depois ("aquele filme que a gente viu"). */
+  const rememberAsk = useCallback((url: string, asks: string[]) => {
+    const visit = historyRef.current.find(h => h.url === url);
+    if (!visit) return;   // fora do histórico (aba anônima, página interna): não guarda nada
+    const about = asks.filter(a => keywords(a).length > 0);
+    visit.ask = [...new Set([...(visit.ask ? visit.ask.split(' | ') : []), ...about])].join(' | ').slice(0, 240);
+    saveHistory();
+  }, [saveHistory]);
   const clearHistory = useCallback(() => {
     historyRef.current = [];
     try { localStorage.removeItem('history.v1'); } catch {}
@@ -1377,8 +1403,47 @@ export default function App() {
     return !!r && !r.error && saysBuild(r.response);
   };
 
+  // ── "Abre aquele filme que a gente viu": procura no que a pessoa já abriu ──
+  const visitedRef = useRef<{ tabId: string; rest: Visit[]; asked?: boolean } | null>(null);
+  const seenWhen = (ts: number): string => {
+    const d = new Date(ts), today = new Date().setHours(0, 0, 0, 0);
+    const hour = d.toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' });
+    return ts >= today ? t('visited.today', { h: hour }) : ts >= today - 86_400_000 ? t('visited.yesterday', { h: hour }) : t('visited.on', { d: d.toLocaleDateString(getLang(), { day: 'numeric', month: 'long' }) });
+  };
+  const asSources = (list: Visit[]) => list.map(v => ({ title: v.title, url: v.url, site: siteOf(v.url) }));
+  const openVisited = ([visit, ...rest]: Visit[], from: string) => {
+    const already = store.tabs.find(x => !x.hidden && x.url === visit.url);
+    const wv = webviewRefs.current.get(from) as any;
+    let tabId = already?.id ?? from;
+    if (already) store.setActiveTabId(already.id);
+    else if (wv && isNewTabPage(store.activeTab.url) && !store.activeTab.pinned) wv.loadURL(visit.url).catch(() => {});
+    else tabId = store.addTab(visit.url, opensIncognito('from-tab', userOnIncognito()));
+    activeTabIdRef.current = tabId;
+    visitedRef.current = { tabId, rest };
+    return { tabId, reply: t('visited.opened', { title: visit.title.replace(/^\(\d+\+?\)\s*/, '').slice(0, 80), site: siteOf(visit.url), when: seenWhen(visit.ts) }), ...(rest.length ? { sources: asSources(rest.slice(0, 3)), sourcesLabel: t('visited.others') } : {}) };
+  };
+  const revisit = async (msg: string, req: VisitedRequest, from: string, heard: boolean) => {
+    const { hits, sure } = findVisited(historyRef.current, req);
+    if (sure) return openVisited(hits, from);
+    // Em dúvida, a IA local escolhe. A da internet, não: seria mandar o histórico da pessoa para fora.
+    if (store.localSettings.enabled && historyRef.current.length && (req.words.length || req.kinds.length)) {   // só "o site de ontem": quem sabe qual é a pessoa
+      const list = [...hits, ...historyRef.current.filter(v => !hits.includes(v))].slice(0, 60).sort((a, b) => b.ts - a.ts);
+      const ask = window.electronAPI?.aiChat(pickPrompt(msg, list, seenWhen), '', true, true, undefined, undefined, undefined, undefined, true);
+      const r = await raceTimeout(ask ?? Promise.resolve(undefined), 12000, undefined);
+      const n = pickedNumber(String((r as any)?.response || ''), list.length);
+      if (n) return openVisited([list[n - 1], ...hits.filter(v => v !== list[n - 1])], from);
+    }
+    if (hits.length) {
+      const few = hits.slice(0, heard ? 3 : 5);
+      visitedRef.current = { tabId: from, rest: few, asked: true };
+      // Falando, a pessoa pode não estar olhando a lista: diz os nomes.
+      return { tabId: from, reply: t('visited.maybe') + (heard ? ' ' + few.map((v, i) => `${i + 1}: ${v.title.slice(0, 60)}.`).join(' ') : ''), sources: asSources(few), sourcesLabel: t('visited.visited') };
+    }
+    return { tabId: from, reply: t('visited.none'), ...(req.words.length && req.what ? { suggestedCommand: t('visited.searchWeb', { what: req.what }) } : {}) };
+  };
+
   /** O pedido é de criar, mudar ou abrir uma criação? Então resolve aqui, com a IA conectada. null = é outra coisa. */
-  const handleMake = async (msg: string, heard = false): Promise<{ tabId: string; reply: string } | null> => {
+  const handleMake: NonNullable<React.ComponentProps<typeof AgentCommandBar>['onMake']> = async (msg, heard = false) => {
     const tab = store.activeTab;
     const lastAsk = lastTabAskRef.current?.tabId === tab.id ? lastTabAskRef.current.ask : null;
     lastTabAskRef.current = null;
@@ -1386,6 +1451,15 @@ export default function App() {
       const name = firstNameFrom(await window.electronAPI?.accountName?.().catch(() => '') ?? '');
       return { tabId: tab.id, reply: name ? t('name.known', { name }) : t('name.unknown') };
     }
+    const shown = visitedRef.current?.tabId === tab.id ? visitedRef.current : null;
+    visitedRef.current = null;
+    if (shown?.rest.length) {
+      const n = chosenFrom(msg, shown.rest);
+      if (n >= 0) return openVisited([shown.rest[n], ...shown.rest.filter((_, i) => i !== n)], tab.id);
+      if (!shown.asked && wantsOther(msg)) return openVisited(shown.rest, tab.id);
+    }
+    const back = visitedRequest(msg);
+    if (back) return revisit(msg, back, tab.id, heard);
     const tabs = newTabRequest(msg, lastAsk);
     if (tabs) return { tabId: tab.id, reply: openTabsFor(tabs) };
     const here = creationIdOf(tab?.url);
@@ -2219,6 +2293,10 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               if (patch.url) {
                 const tab = tabsRef.current.find(t => t.id === id) ?? store.tabs.find(t => t.id === id);
                 if (tab && !tab.hidden && mayRecord('history', tab.incognito)) recordHistory(patch.url, patch.title);
+              } else if (patch.title) {
+                const tab = tabsRef.current.find(t => t.id === id);
+                const now = String((webviewRefs.current.get(id) as any)?.getURL?.() || '');
+                if (tab && !tab.hidden && mayRecord('history', tab.incognito)) retitleHistory(now, patch.title);
               }
             }}
             onNewTab={store.addTab}
@@ -2374,6 +2452,8 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               };
               if (opts?.heard) command = dropOpener(command);
               const taskTabId = activeTabIdRef.current;   // aba de origem desta tarefa (não muda se o agente abrir abas)
+              const urlNow = () => String((webviewRefs.current.get(activeTabIdRef.current) as any)?.getURL?.() || '');
+              const askedAt = urlNow();
               // Tarefa que começa numa aba anônima é anônima até o fim: as abas que ela abrir nascem
               // anônimas e nada dela fica guardado (nem o registro da tarefa, nem os passos no
               // agent.log, no main). Marcado ANTES do registro começar.
@@ -2596,6 +2676,11 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                 const tabRuns = recentRunsRef.current.get(taskTabId) ?? [];
                 tabRuns.push({ cmd: command, outcome: `${status}${reason ? `: ${reason.slice(0, opts?.spoken ? 400 : 200)}` : ''}${readSites.size ? ` (read on: ${[...readSites].slice(0, 4).join(', ')})` : ''}` });
                 if (tabRuns.length > 8) tabRuns.shift();
+                // Chegou numa página nova: guarda o pedido com ela. "Abre em outro site" não diz de que filme, então leva junto os de antes.
+                if (status === 'success' && urlNow() !== askedAt) {
+                  const vague = keywords(command).length < 3 || /(?<!\p{L})(?:outr[oa]|ess[ea]|isso|another|other|that|otr[oa]|es[ea])(?!\p{L})/iu.test(command);
+                  try { rememberAsk(urlNow(), vague ? tabRuns.slice(-3).map(x => x.cmd.slice(0, 90)) : [command.slice(0, 120)]); } catch {}
+                }
                 recentRunsRef.current.set(taskTabId, tabRuns);
                 // Run com passos de página bem-sucedidos = receita reaproveitável.
                 // (Replays não regravam: a receita original é a fonte da verdade.)

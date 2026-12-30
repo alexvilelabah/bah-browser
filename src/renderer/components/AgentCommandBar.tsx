@@ -60,7 +60,7 @@ interface ActionResult {
 type FeedData =
   | { kind: 'task'; text: string }
   | { kind: 'chat-user'; text: string; file?: string }
-  | { kind: 'chat-assistant'; text: string; suggestedCommand?: string; sources?: Array<{ title: string; url: string; site?: string }>; localFailed?: boolean; thinking?: string; thinkSecs?: number }
+  | { kind: 'chat-assistant'; text: string; suggestedCommand?: string; sources?: Array<{ title: string; url: string; site?: string }>; sourcesLabel?: string; localFailed?: boolean; thinking?: string; thinkSecs?: number }
   | { kind: 'event'; event: Exclude<AgentProgressEvent, { kind: 'say' }> }
   | { kind: 'media'; mediaKind: 'image' | 'audio' | 'video'; paths: string[]; dir: string; total: number; label: string }
   | { kind: 'step'; step: StepRecord }
@@ -194,7 +194,7 @@ interface Props {
   /** Lixeira da conversa: esquecer também o que a IA guarda dela (perguntas e pedidos anteriores). */
   onClearChat: (tabId: string) => void;
   /** Pedido de criar, mudar ou abrir uma criação (jogo, site): quem cuida é o App. null = não é isso. */
-  onMake?: (message: string, heard?: boolean) => Promise<{ tabId: string; reply: string } | null>;
+  onMake?: (message: string, heard?: boolean) => Promise<{ tabId: string; reply: string; sources?: Array<{ title: string; url: string; site?: string }>; sourcesLabel?: string; suggestedCommand?: string } | null>;
   /** Por aqui o App fala na conversa de uma aba quando a criação termina. */
   making?: boolean;   // há uma criação em andamento: a voz descansa
   onTalking?: (on: boolean) => void;   // a pessoa tocou na bolinha no meio da construção
@@ -874,14 +874,20 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     // "Faz um jogo": a IA conectada escreve a página numa aba. Não ocupa a conversa: dá para usar as outras.
     const made = await onMake?.(msg, heardNowRef.current).catch(() => null);
     if (made) {
-      pendingSuggestionRef.current = null;
+      pendingSuggestionRef.current = made.suggestedCommand ?? null;
       stickToBottomRef.current = true;
       push({ kind: 'chat-user', text: msg }, made.tabId);
-      push({ kind: 'chat-assistant', text: made.reply }, made.tabId);
+      push({ kind: 'chat-assistant', text: made.reply, sources: made.sources, sourcesLabel: made.sourcesLabel, suggestedCommand: made.suggestedCommand }, made.tabId);
       voiceSay(made.reply);
       voiceRef.current?.release();   // já ouviu: a construção segue, e a voz volta a descansar
       busyRef.current = false;
       return;
+    }
+    // "Sim" ao que o Bah acabou de oferecer. Digitando na IA local, quem trata é o caminho mais abaixo.
+    if (pendingSuggestionRef.current && (voiceOn() || !localSettings.enabled) && isAffirmative(msg)) {
+      const cmd = pendingSuggestionRef.current;
+      pendingSuggestionRef.current = null;
+      runAgent(cmd); return;
     }
     // Na nuvem TUDO vira tarefa do agente — sem atalhos, sem classificador: a IA observa a página e
     // decide cada passo. Os atalhos daqui para baixo são do modelo local, que com eles acerta mais e responde antes.
@@ -2168,11 +2174,11 @@ function FeedRow({ item, onContinue, helpActive, onConfirmRisky, confirmActive, 
             </button>
           )}
           {item.sources && item.sources.length > 0 && (
-            <div className="chat-sources">
-              <span className="chat-sources-label">{t('feed.sources')}</span>
+            <div className={`chat-sources${item.sourcesLabel ? ' pages' : ''}`}>
+              <span className="chat-sources-label">{item.sourcesLabel ?? t('feed.sources')}</span>
               {item.sources.slice(0, 6).map((s, i) => (
                 <button key={i} className="chat-source" onClick={() => onOpenUrl(s.url)} title={`${s.title}\n${s.url}`}>
-                  {i + 1}. {s.site || hostOf(s.url)}
+                  {i + 1}. {item.sourcesLabel ? <><b>{s.title}</b> {s.site}</> : s.site || hostOf(s.url)}
                 </button>
               ))}
             </div>

@@ -2086,6 +2086,9 @@ body {
   transition:border-color .15s var(--ease), color .15s var(--ease), background .15s var(--ease);
 }
 .chat-source:hover { border-color:var(--accent); color:var(--text-primary); background:var(--bg-hover); }
+.chat-sources.pages { flex-direction:column; align-items:stretch; }
+.chat-sources.pages .chat-source { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+.chat-sources.pages b { font-weight:600; color:var(--text-primary); }
 /* ── Gerenciador de modelos Ollama (configurações do modo local) ── */
 .model-mgr { display:flex; flex-direction:column; gap:6px; }
 .mm-status { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:11.5px; font-weight:600; padding:7px 10px; border-radius:8px; border:1px solid var(--border); background:var(--bg-tertiary); color:var(--text-secondary); }
