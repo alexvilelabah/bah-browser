@@ -196,6 +196,7 @@ interface Props {
   /** Pedido de criar, mudar ou abrir uma criação (jogo, site): quem cuida é o App. null = não é isso. */
   onMake?: (message: string, heard?: boolean) => Promise<{ tabId: string; reply: string; sources?: Array<{ title: string; url: string; site?: string }>; sourcesLabel?: string; suggestedCommand?: string } | null>;
   /** Por aqui o App fala na conversa de uma aba quando a criação termina. */
+  creation?: { onStop: () => void };   // criação trabalhando na aba que está na tela: o Enviar vira o Parar dela
   making?: boolean;   // há uma criação em andamento: a voz descansa
   onTalking?: (on: boolean) => void;   // a pessoa tocou na bolinha no meio da construção
   makerSayRef?: React.MutableRefObject<((tabId: string, text: string, isError?: boolean) => void) | null>;
@@ -231,7 +232,7 @@ interface Props {
 }
 
 
-export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onClassify, onForMe, onTranslate, onOpenUrl, onClearChat, onMake, making, onTalking, makerSayRef, onGoogleLogin, googleLoggedIn, isStartupTab, pageOpen, activeTabTitle, activeTabUrl, activeIncognito, agentMaxSteps, onAgentStepsChange, agentTimeLimitMin, onAgentTimeLimitChange, onInterject, takeUnreadInterjections, onSuggestQuestions, panelOpen, onClose, activeTabId, tabIds, aiSettings, onSettingsChange, sessionCost, localSettings, onLocalSettingsChange, onSwitchToCloud }: Props) {
+export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onClassify, onForMe, onTranslate, onOpenUrl, onClearChat, onMake, creation, making, onTalking, makerSayRef, onGoogleLogin, googleLoggedIn, isStartupTab, pageOpen, activeTabTitle, activeTabUrl, activeIncognito, agentMaxSteps, onAgentStepsChange, agentTimeLimitMin, onAgentTimeLimitChange, onInterject, takeUnreadInterjections, onSuggestQuestions, panelOpen, onClose, activeTabId, tabIds, aiSettings, onSettingsChange, sessionCost, localSettings, onLocalSettingsChange, onSwitchToCloud }: Props) {
   const [input, setInput] = useState('');
   // ── CHIP "LENDO ESTA PÁGINA" ────────────────────────────────────────────────────
   // A IA SEMPRE recebeu o conteúdo da aba aberta, mas isso era INVISÍVEL: quem usa não
@@ -1898,7 +1899,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
         // O que precisa do olho ou do clique da pessoa (autorizar, plano, ajuda, erro) traz o chat de volta sozinho.
         const needsEyes = !!pendingConfirm || !!planPreview || !!manualHelp || showSettings || feed[feed.length - 1]?.kind === 'error';
         if (!voiceChatView && !needsEyes) return (
-          <VoiceStage mood={mood} level={level} spectrum={spectrum} words={wordsFrom} onTap={tap} onStop={loading || chatLoading ? handleStop : undefined}
+          <VoiceStage mood={mood} level={level} spectrum={spectrum} words={wordsFrom} onTap={tap} onStop={loading || chatLoading ? handleStop : creation?.onStop}
             onChat={() => setVoiceChatView(true)} onOff={() => voiceRef.current?.stop()} />
         );
         return (
@@ -2083,7 +2084,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
             <button data-testid="agent-manual-continue" onClick={handleContinueAfterManualHelp} className="composer-continue" title={manualHelp.instruction}>
               {t('feed.continue')}
             </button>
-          ) : (loading || chatLoading) ? (
+          ) : (loading || chatLoading || (creation && !input.trim())) ? (
             <>
               {/* Com a tarefa rodando e texto na caixa: Enviar (a IA lê e decide) ao lado do Parar. */}
               {loading && !chatLoading && onInterject && input.trim() && (
@@ -2091,8 +2092,8 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
                 </button>
               )}
-              <button data-testid="agent-stop" onClick={handleStop} className="composer-send stop" title={t('composer.stopTask')}>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+              <button data-testid="agent-stop" onClick={loading || chatLoading ? handleStop : creation?.onStop} className="composer-send stop" title={t('composer.stopTask')} aria-label={t('composer.stopTask')}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="4.5" y="4.5" width="15" height="15" rx="3.5"/></svg>
               </button>
             </>
           ) : (

@@ -27,6 +27,12 @@ test('acha o que a pessoa já abriu, do jeito que ela falar', () => {
   assert.equal(best('open that video card page I saw, rtx 5070').site, 'www.kabum.com.br');
   assert.equal(best('abre aquella receta que vimos de bolo de cenoura').site, 'www.tudogostoso.com.br');
 });
+test('erra o dia, chama de arquivo: acha igual', () => {
+  assert.equal(best('A gente viu um filme do De Volta para o Futuro, acho que faz uns 2 dias. Verifica para mim se tu encontra nos arquivos.').site, 'www.tokyvideo.com');
+  assert.equal(best('abre aquele bolo de cenoura que eu vi ontem').site, 'www.tudogostoso.com.br', 'foi há 3 dias, mas o nome é este');
+  assert.equal(best('abre a página de tênis que eu vi hoje').site, 'www.netshoes.com.br');
+  assert.equal(visitedRequest('abre aquele arquivo que eu baixei', NOW), null);
+});
 test('sem palavra que ajude, não abre no chute', () => {
   assert.equal(best('abre o site que eu vi ontem').sure, false);
   const none = findVisited(HISTORY, visitedRequest('abre aquele filme que a gente viu, Matrix', NOW)!);
@@ -43,7 +49,10 @@ test('o que é outra coisa segue o caminho de sempre', () => {
   for (const m of ['abre o youtube', 'abre um filme de ação', 'procura o filme De Volta para o Futuro', 'onde fica a Torre Eiffel?', 'onde você achou esse preço?', 'abre aquela foto que eu baixei', 'abre aquele e-mail que eu li ontem',
     'volta', 'volta para a página anterior', 'qual é o melhor site de viagens?', 'faz um jogo que a gente viu', 'abre aquele tênis que eu vi e compra', 'o que é aquele botão nesta página?', 'vi um filme ontem', 'toca aquela música do Tupac',
     'abre a aba que eu abri ontem', 'where is that place?', 'open google', 'que filme bom', 'qual filme passa hoje no cinema?', 'pesquisa na internet filme matrix'])
-    assert.equal(visitedRequest(m, NOW), null, m);
+  {
+    const r = visitedRequest(m, NOW);
+    assert.ok(!r || r.guess, m);   // guess: só a IA local pode dizer que é
+  }
 });
 test('"não é esse" pede a próxima', () => {
   for (const m of ['não é esse', 'Não, é o outro.', 'o outro', 'não era essa', 'outro', 'not that one', 'the other one', 'abre o outro']) assert.equal(wantsOther(m), true, m);
@@ -55,6 +64,7 @@ test('responder à lista: pela ordem ou pelo site', () => {
     assert.equal(chosenFrom(m, list), n, m);
 });
 test('a escolha da IA e as palavras', () => {
-  assert.equal(pickedNumber('<think>5?</think>3', 9), 3); assert.equal(pickedNumber('Number 4.', 9), 4); assert.equal(pickedNumber('0', 9), 0); assert.equal(pickedNumber('12', 9), 0); assert.equal(pickedNumber('none', 9), 0);
-  assert.deepEqual(keywords('Eu quero o Tênis da Nike'), ['quero', 'tenis', 'nike']);
+  assert.equal(pickedNumber('<think>PAGE: 5</think>WANT: again\nPAGE: 3', 9, true), 3); assert.equal(pickedNumber('WANT: talk\nPAGE: 4', 9, true), 0); assert.equal(pickedNumber('WANT: new\nPAGE: 4', 9), 4);
+  assert.equal(pickedNumber('WANT: again\nPAGE: 0', 9), 0); assert.equal(pickedNumber('PAGE: 12', 9), 0); assert.equal(pickedNumber('7', 9), 0);
+  assert.deepEqual(keywords('Eu quero o Tênis da Nike'), ['tenis', 'nike']);
 });

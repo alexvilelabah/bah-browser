@@ -1836,7 +1836,8 @@ body {
 }
 .agent-side-panel-host .composer-send:hover:not(:disabled) { transform:scale(1.06); box-shadow:0 4px 16px rgba(0,0,0,0.40); }
 .agent-side-panel-host .composer-send:disabled { opacity:0.3; cursor:default; box-shadow:none; }
-.agent-side-panel-host .composer-send.stop { background:rgba(255,77,94,0.20); color:#ff7a86; box-shadow:none; }
+.agent-side-panel-host .composer-send.stop { background:#6dfcc3; color:#06281c; box-shadow:0 0 0 4px rgba(var(--accent-rgb),0.20), 0 0 18px rgba(109,252,195,0.55); }
+.agent-side-panel-host .composer-send.stop:hover { box-shadow:0 0 0 5px rgba(var(--accent-rgb),0.28), 0 0 24px rgba(109,252,195,0.70); }
 .agent-side-panel-host .composer-continue {
   border:none; border-radius:999px; padding:7px 14px; cursor:pointer;
   background:var(--accent); color:var(--on-accent); font-size:12px; font-weight:700;

@@ -51,7 +51,7 @@ import MakerPanel, { MAKER_BAR } from './components/MakerPanel';
 import { onlyThisProduct } from '../shared/price-match';
 import { addressIn, homeIfNamed, newTabRequest, videoTabOrder, type TabRequest } from '../shared/tab-request';
 import { asksToBuild, buildOrFind, mightAskToBuild, saysBuild, asksToChange, asksToOpenCreation, asksToPause, asksToSave, asksToStop, creationIdOf, creationUrl } from '../shared/maker';
-import { chosenFrom, findVisited, keywords, pickPrompt, pickedNumber, siteOf, visitedRequest, wantsOther, type Visit, type VisitedRequest } from '../shared/visited';
+import { candidates, chosenFrom, findVisited, keywords, pickPrompt, pickedNumber, siteOf, softMatch, visitedRequest, wantsOther, type Visit, type VisitedRequest } from '../shared/visited';
 import { searchUrlFor, isNewTabPage, onSearchEngineChange, syncSearchEngineToMain } from './search-engine';
 import BookmarksBar from './components/BookmarksBar';
 import SiteIcon from './components/SiteIcon';
@@ -1423,16 +1423,25 @@ export default function App() {
     return { tabId, reply: t('visited.opened', { title: visit.title.replace(/^\(\d+\+?\)\s*/, '').slice(0, 80), site: siteOf(visit.url), when: seenWhen(visit.ts) }), ...(rest.length ? { sources: asSources(rest.slice(0, 3)), sourcesLabel: t('visited.others') } : {}) };
   };
   const revisit = async (msg: string, req: VisitedRequest, from: string, heard: boolean) => {
-    const { hits, sure } = findVisited(historyRef.current, req);
-    if (sure) return openVisited(hits, from);
+    const found = findVisited(historyRef.current, req), { hits, sure } = found;
+    if (req.soft && softMatch(req, found)) {
+      // "Abre aquele vídeo do vulcão" com ele na tela: é o da página, e quem clica é a IA.
+      const words = JSON.stringify(req.words);
+      const onPage = await raceTimeout(Promise.resolve((webviewRefs.current.get(from) as any)?.executeJavaScript(`(()=>{const p=document.body.innerText.slice(0,60000).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();return ${words}.every(w=>p.includes(w))})()`)).catch(() => false), 600, false);
+      return onPage ? null : openVisited(hits, from);
+    }
+    const unsure = !!(req.soft || req.guess);
+    if (sure && !unsure) return openVisited(hits, from);
+    if ((!hits.length || unsure) && asksToOpenCreation(msg)) return null;   // o jogo que ela fez aqui
     // Em dúvida, a IA local escolhe. A da internet, não: seria mandar o histórico da pessoa para fora.
     if (store.localSettings.enabled && historyRef.current.length && (req.words.length || req.kinds.length)) {   // só "o site de ontem": quem sabe qual é a pessoa
-      const list = [...hits, ...historyRef.current.filter(v => !hits.includes(v))].slice(0, 60).sort((a, b) => b.ts - a.ts);
-      const ask = window.electronAPI?.aiChat(pickPrompt(msg, list, seenWhen), '', true, true, undefined, undefined, undefined, undefined, true);
+      const list = candidates(historyRef.current, req, hits);
+      const ask = window.electronAPI?.aiChat(pickPrompt(msg, list, seenWhen, heard), '', true, true, undefined, undefined, undefined, undefined, true);
       const r = await raceTimeout(ask ?? Promise.resolve(undefined), 12000, undefined);
-      const n = pickedNumber(String((r as any)?.response || ''), list.length);
+      const n = pickedNumber(String((r as any)?.response || ''), list.length, unsure);
       if (n) return openVisited([list[n - 1], ...hits.filter(v => v !== list[n - 1])], from);
     }
+    if (unsure) return null;
     if (hits.length) {
       const few = hits.slice(0, heard ? 3 : 5);
       visitedRef.current = { tabId: from, rest: few, asked: true };
@@ -1459,7 +1468,8 @@ export default function App() {
       if (!shown.asked && wantsOther(msg)) return openVisited(shown.rest, tab.id);
     }
     const back = visitedRequest(msg);
-    if (back) return revisit(msg, back, tab.id, heard);
+    const again = back && await revisit(msg, back, tab.id, heard);
+    if (again) return again;
     const tabs = newTabRequest(msg, lastAsk);
     if (tabs) return { tabId: tab.id, reply: openTabsFor(tabs) };
     const here = creationIdOf(tab?.url);
@@ -5372,6 +5382,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
             onResearch={runWebResearch}
             onMake={handleMake}
             making={maker.busy()}
+            creation={makerJob?.working ? { onStop: () => maker.stop(makerJob.id) } : undefined}
             onTalking={setMakerTalking}
             makerSayRef={makerSayRef}
             onClassify={classifyIntent}
