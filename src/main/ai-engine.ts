@@ -65,6 +65,7 @@ export interface LocalEndpointOpts {
   maxOutputTokens?: number;          // reply budget, reasoning tokens included
   vision?: boolean;                  // legacy opt-in (true → 'auto')
   visionMode?: VisionMode;           // off | auto | always
+  visionUnset?: boolean;             // nobody chose: 'off' above is only the default for the agent's steps
   visionMaxBytes?: number;         // encoded bytes cap per image
   /** Ollama server-side allocation: undefined = 16384 (legacy), 'auto' omits
    *  num_ctx so the server decides, a number = explicit allocation. */
@@ -587,10 +588,11 @@ export class AIEngine {
    *  "unknown" (the common case — most OpenAI-compatible servers advertise no
    *  modalities at all) must NOT be treated as unsupported, or the opt-in would
    *  silently do nothing. Every NO carries a machine-readable reason for the UI. */
-  async resolveVision(shot?: VisionImage): Promise<VisionReport> {
+  /** aboutPhoto: the question IS about this photo, so only an explicit "off" keeps it from the model. */
+  async resolveVision(shot?: VisionImage, aboutPhoto = false): Promise<VisionReport> {
     if (!shot?.dataUrl) return { attached: false, reason: 'no_shot' };
     const mode = resolveVisionMode(this.localOpts);
-    if (mode === 'off') return { attached: false, reason: 'mode_off' };
+    if (mode === 'off' && !(aboutPhoto && this.localOpts.visionUnset)) return { attached: false, reason: 'mode_off' };
     if (NO_IMAGE_PROVIDERS.has(this.provider)) return { attached: false, reason: 'provider_no_vision' };
     const split = splitDataUrl(shot.dataUrl);
     if (!split) return { attached: false, reason: 'bad_dataurl' };
@@ -737,8 +739,14 @@ export class AIEngine {
     // esses chamadores consomem a resposta como DADO (roteiam/parseiam por palavra),
     // então raciocínio vazado quebraria a lógica deles.
     if (stateless) {
-      const text = await this.callChatLLM([{ role: 'user', content: userMessage + contextNote }], onDelta, signal, quick);
-      return stripThink(text);
+      const ask = (msgs: Message[]) => this.callChatLLM(msgs, onDelta, signal, quick);
+      const turn: Message = { role: 'user', content: userMessage + contextNote };
+      if (!image) return stripThink(await ask([turn]));
+      // Com foto, a pergunta é sobre a foto: a IA que não pode vê-la não responde de imaginação.
+      const vision = await this.resolveVision(image, true);
+      if (!vision.attached) throw new Error(`NO_VISION: ${vision.reason}`);
+      const { value } = await this.withImageFallback([{ ...turn, image }], ask, () => { throw new Error('NO_VISION: model_rejected_image'); }, signal);
+      return stripThink(value);
     }
 
     // Conversa DAQUELA aba (chaveada por tabId). O turno do usuário vai numa CÓPIA pra

@@ -326,6 +326,7 @@ function localOptsForMain(ls: { contextMode?: 'auto' | 'custom'; contextTokens?:
     ollamaNumCtx: ls.ollamaNumCtx,
     vision: ls.vision === true,
     visionMode: resolveVisionMode(ls),
+    visionUnset: ls.visionMode === undefined && ls.vision === undefined,
   };
 }
 
@@ -2431,10 +2432,10 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
               // Vision: mode + how many images this run already sent (token/latency budget).
               // The setting lives with the LOCAL endpoint (Settings → Local AI) and only the local
               // engine carries it; the cloud engine would answer mode_off to every frame we sent.
-              // An explicit choice in Settings wins; otherwise vision needs a GPU that can run it.
-              let visionMode: VisionMode = store.localSettings.enabled
-                ? defaultVisionMode(store.localSettings, gpuInfo())
-                : 'off';
+              // Pictures on every step only when the person turned them on: they make each step slower.
+              let visionMode: VisionMode = store.localSettings.enabled ? resolveVisionMode(store.localSettings) : 'off';
+              // A última olhada é uma foto só, no fim: vale também para quem nunca escolheu, se há placa de vídeo.
+              const mayLook = store.localSettings.enabled && defaultVisionMode(store.localSettings, gpuInfo()) !== 'off';
               let imagesSent = 0;
               let lastVisionReason = 'none';
               let prevStepUrl = '';
@@ -3521,7 +3522,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   // Montou algo num desenho (canvas)? Olha o resultado antes de dizer "pronto". Quem olha não sabe o que
                   // foi feito, só o que foi pedido: olhando com o próprio plano na cabeça, a IA via telhado pontudo onde
                   // havia um cilindro. Sem mudança desde a última olhada, o "pronto" vale.
-                  if ((action.type === 'report' || (action.type === 'done' && action.success)) && visionMode !== 'off' && providerAcceptsImages(shotProvider)
+                  if ((action.type === 'report' || (action.type === 'done' && action.success)) && mayLook && providerAcceptsImages(shotProvider)
                       && lastShapeStep > lastLookStep && finalLooks < 3) {
                     finalLooks++; lastLookStep = step;
                     onProgress({ kind: 'status', message: `👀 ${t('agent.finalLook')}` });
@@ -3529,8 +3530,11 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                     const look: any = frame?.image ? await raceCancel(window.electronAPI?.aiChat([
                       `The user asked: "${command}". This screenshot is what was built so far. You did not build it.`,
                       'Look ONLY at the drawing area, not at names or numbers in panels. Colored arrows, handles, yellow outlines and the grid belong to the editor: ignore them.',
-                      'For each thing the user asked for, say in one short line whether you can SEE it and whether its shape, size and place are right. Mention pieces that float, overlap or are cut off by the edge of the view.',
-                      'Then list what must be fixed. If a person would accept it as it is, end with exactly LOOKS RIGHT.',
+                      'For each thing the user asked for, say in one short line what you SEE: its shape, its color and where it is.',
+                      // Sem dizer o que NÃO é defeito, ela reprovava até a casa certa, e a IA mexia no que já estava bom.
+                      'A problem is only this: something asked for is missing, has the wrong shape or color, hangs in the air apart from what it should rest on, is hidden, or is cut off by the edge of the view.',
+                      'Size, proportions, style, simplicity, light, and pieces that touch or overlap a little are NOT problems, unless the user asked for something about them.',
+                      'Last line: exactly LOOKS RIGHT if there is no problem. Otherwise FIX: and only the problems.',
                     ].join('\n'), '', true, store.localSettings.enabled, undefined, undefined, undefined, frame.image, true)).catch(() => undefined) : undefined;
                     throwIfCancelled();
                     const seen = String(look?.response || '').trim();

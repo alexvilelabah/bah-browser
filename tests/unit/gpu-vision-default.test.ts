@@ -15,6 +15,14 @@ test('a real GPU is capable, software rasterisers are not', () => {
   assert.equal(hasCapableGpu({ gpuDevice: [{ renderer: 'Microsoft Basic Render Driver' }] }), false);
 });
 
+test('the shape app.getGPUInfo really returns on Windows', () => {
+  const basic = { deviceString: 'Microsoft Basic Render Driver', vendorId: 5140 };
+  assert.equal(hasCapableGpu({ gpuDevice: [{ deviceString: 'NVIDIA GeForce RTX 5070 Ti', vendorId: 4318 }, basic] }), true);
+  assert.equal(hasCapableGpu({ gpuDevice: [basic] }), false);
+  assert.equal(hasCapableGpu({ gpuDevice: [{ vendorId: 0x10de }] }), true);
+  assert.equal(hasCapableGpu({ gpuDevice: [{ vendorId: 5140 }] }), false);
+});
+
 test('unknown answers no', () => {
   assert.equal(hasCapableGpu(null), false);
   assert.equal(hasCapableGpu(undefined), false);

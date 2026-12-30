@@ -50,13 +50,14 @@ export function resolveVisionMode(ls: { vision?: boolean; visionMode?: VisionMod
  * the cautious side. The user setting always overrides.
  */
 export function hasCapableGpu(info: unknown): boolean {
-  const g = info as { gpuDevice?: Array<{ vendor?: string; renderer?: string }> } | null | undefined;
+  // O nome vem em deviceString (app.getGPUInfo no Windows); sem nome, o fabricante já diz.
+  const g = info as { gpuDevice?: Array<{ vendor?: string; renderer?: string; deviceString?: string; vendorId?: number }> } | null | undefined;
   const list = Array.isArray(g?.gpuDevice) ? g!.gpuDevice : [];
   if (!list.length) return false;
   return list.some((d) => {
-    const r = String(d?.renderer || '').toLowerCase();
+    const r = String(d?.renderer || d?.deviceString || '').toLowerCase();
     const v = String(d?.vendor || '').toLowerCase();
-    if (!r) return false;
+    if (!r) return [0x10de, 0x1002, 0x106b].includes(d?.vendorId ?? 0);   // NVIDIA, AMD, Apple
     if (/swiftshader|llvmpipe|software|basic render|microsoft basic/.test(r)) return false;
     if (/apple m[1-9]|nvidia|geforce|quadro|rtx|gtx|amd|radeon|radv|intel.?arc|arc.?graphics/.test(r)) return true;
     // Intel UHD/Iris: capable for small models, still a real GPU.
