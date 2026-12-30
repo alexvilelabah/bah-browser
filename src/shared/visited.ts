@@ -104,10 +104,14 @@ export function visitedRequest(msg: string, now = Date.now()): VisitedRequest | 
   return { what, ...(soft ? { soft } : guess ? { guess } : {}), ...(page ? { page } : {}), words, kinds, ...span };
 }
 
-/** "Não é esse", "o outro": a próxima da lista. */
-export const wantsOther = (msg: string): boolean =>
-  /^\s*(?:(?:nao|no|not)[\s,]+)*(?:(?:e|era|foi|es)\s+)?(?:(?:esse|essa|este|esta|isso|this|that|ese|esa)(?:\s+(?:nao|one))?(?:[\s,.]+(?:e|era)?\s*(?:o|a|the)?\s*(?:outr[oa]|other(?: one)?|otr[oa]))?|(?:abre\s+)?(?:o|a|the|el|la)?\s*(?:outr[oa]|other(?: one)?|otr[oa]|proxim[oa]|next(?: one)?))\s*[.!]*\s*$/.test(plain(msg))
-  && !/^\s*(?:e|era|foi|es)?\s*(?:esse|essa|este|esta|isso|this|that|ese|esa)\s*[.!]*\s*$/.test(plain(msg));
+/** "Não é esse aí", "o outro", "errado": a próxima da lista. Só vale logo depois de abrir uma página do histórico. */
+export function wantsOther(msg: string): boolean {
+  const text = plain(msg).replace(/[.,!?]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (text.split(' ').length > 8 || /(?<![a-z])(?:mesmo|certo|isso ai|compra|baixa|procura|pesquisa|right one|exactly)(?![a-z])/.test(text)) return false;
+  return /^(?:(?:bah|opa|ah|oh|hmm?|ih)\s+)?(?:nao|no|not|nope)\s+(?:(?:nao|no)\s+)?(?:(?:e|era|foi|it'?s not|it'?s|is not|isn'?t|es|fue)\s+)?(?:(?:o|a|the)\s+)?(?:ess[ea]|est[ea]|isso|aquel[ea]|outr[oa]|this|that|other|es[ea]|otr[oa])(?![a-z])/.test(text)
+    || /^(?:(?:nao|no)\s+)?(?:(?:e|era|abre|quero|open|its|it's)\s+)?(?:(?:o|a|the|el|la)\s+)?(?:outr[oa]|other(?: one)?|otr[oa]|proxim[oa]|next(?: one)?)(?:\s+ai)?$/.test(text)
+    || /^(?:(?:site|pagina|ta|esta|e|era)\s+)*(?:errad[oa]|wrong(?: one| page)?|equivocad[oa])$/.test(text);
+}
 
 const ORDER = [/^(?:primeir[oa]|first|primer[oa]?|um|uma|one|uno|1)$/, /^(?:segund[oa]|second|dois|duas|two|dos|2)$/, /^(?:terceir[oa]|third|tercer[oa]?|tres|three|3)$/, /^(?:quart[oa]|fourth|cuart[oa]|quatro|four|cuatro|4)$/, /^(?:quint[oa]|fifth|cinco|five|5)$/];
 /** Resposta à lista na tela: "a segunda", "é o 2", "o da Wikipédia". -1 = não está escolhendo. */

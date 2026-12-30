@@ -55,8 +55,8 @@ test('o que é outra coisa segue o caminho de sempre', () => {
   }
 });
 test('"não é esse" pede a próxima', () => {
-  for (const m of ['não é esse', 'Não, é o outro.', 'o outro', 'não era essa', 'outro', 'not that one', 'the other one', 'abre o outro']) assert.equal(wantsOther(m), true, m);
-  for (const m of ['é esse', 'esse', 'outro filme de ação', 'não', 'sim', 'abre o outro site da lista e compra']) assert.equal(wantsOther(m), false, m);
+  for (const m of ['não é esse', 'Não, é o outro.', 'o outro', 'não era essa', 'outro', 'not that one', 'the other one', 'abre o outro', 'Não é esse aí.', 'não é essa não', 'Não era esse que eu queria.', 'errado', 'wrong one', 'Não, não é esse.']) assert.equal(wantsOther(m), true, m);
+  for (const m of ['é esse', 'esse', 'outro filme de ação', 'não', 'sim', 'abre o outro site da lista e compra', 'Não, é esse mesmo.', 'não quero mais', 'fecha isso', 'não sei']) assert.equal(wantsOther(m), false, m);
 });
 test('responder à lista: pela ordem ou pelo site', () => {
   const list = [HISTORY[3], HISTORY[4], HISTORY[5]];

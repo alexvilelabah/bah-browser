@@ -1411,7 +1411,7 @@ export default function App() {
     return ts >= today ? t('visited.today', { h: hour }) : ts >= today - 86_400_000 ? t('visited.yesterday', { h: hour }) : t('visited.on', { d: d.toLocaleDateString(getLang(), { day: 'numeric', month: 'long' }) });
   };
   const asSources = (list: Visit[]) => list.map(v => ({ title: v.title, url: v.url, site: siteOf(v.url) }));
-  const openVisited = ([visit, ...rest]: Visit[], from: string) => {
+  const openVisited = ([visit, ...rest]: Visit[], from: string, heard = false) => {
     const already = store.tabs.find(x => !x.hidden && x.url === visit.url);
     const wv = webviewRefs.current.get(from) as any;
     let tabId = already?.id ?? from;
@@ -1420,7 +1420,7 @@ export default function App() {
     else tabId = store.addTab(visit.url, opensIncognito('from-tab', userOnIncognito()));
     activeTabIdRef.current = tabId;
     visitedRef.current = { tabId, rest };
-    return { tabId, reply: t('visited.opened', { title: visit.title.replace(/^\(\d+\+?\)\s*/, '').slice(0, 80), site: siteOf(visit.url), when: seenWhen(visit.ts) }), ...(rest.length ? { sources: asSources(rest.slice(0, 3)), sourcesLabel: t('visited.others') } : {}) };
+    return { tabId, reply: t(heard ? 'visited.openedShort' : 'visited.opened', { title: visit.title.replace(/^\(\d+\+?\)\s*/, '').replace(/(.{8,})\s+[-|–—]\s+[^-|–—]{2,30}$/, '$1').slice(0, 80), site: siteOf(visit.url), when: seenWhen(visit.ts) }), ...(rest.length ? { sources: asSources(rest.slice(0, 3)), sourcesLabel: t('visited.others') } : {}) };
   };
   const revisit = async (msg: string, req: VisitedRequest, from: string, heard: boolean) => {
     const found = findVisited(historyRef.current, req), { hits, sure } = found;
@@ -1428,10 +1428,10 @@ export default function App() {
       // "Abre aquele vídeo do vulcão" com ele na tela: é o da página, e quem clica é a IA.
       const words = JSON.stringify(req.words);
       const onPage = await raceTimeout(Promise.resolve((webviewRefs.current.get(from) as any)?.executeJavaScript(`(()=>{const p=document.body.innerText.slice(0,60000).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();return ${words}.every(w=>p.includes(w))})()`)).catch(() => false), 600, false);
-      return onPage ? null : openVisited(hits, from);
+      return onPage ? null : openVisited(hits, from, heard);
     }
     const unsure = !!(req.soft || req.guess);
-    if (sure && !unsure) return openVisited(hits, from);
+    if (sure && !unsure) return openVisited(hits, from, heard);
     if ((!hits.length || unsure) && asksToOpenCreation(msg)) return null;   // o jogo que ela fez aqui
     // Em dúvida, a IA local escolhe. A da internet, não: seria mandar o histórico da pessoa para fora.
     if (store.localSettings.enabled && historyRef.current.length && (req.words.length || req.kinds.length)) {   // só "o site de ontem": quem sabe qual é a pessoa
@@ -1439,7 +1439,7 @@ export default function App() {
       const ask = window.electronAPI?.aiChat(pickPrompt(msg, list, seenWhen, heard), '', true, true, undefined, undefined, undefined, undefined, true);
       const r = await raceTimeout(ask ?? Promise.resolve(undefined), 12000, undefined);
       const n = pickedNumber(String((r as any)?.response || ''), list.length, unsure);
-      if (n) return openVisited([list[n - 1], ...hits.filter(v => v !== list[n - 1])], from);
+      if (n) return openVisited([list[n - 1], ...hits.filter(v => v !== list[n - 1])], from, heard);
     }
     if (unsure) return null;
     if (hits.length) {
@@ -1464,8 +1464,8 @@ export default function App() {
     visitedRef.current = null;
     if (shown?.rest.length) {
       const n = chosenFrom(msg, shown.rest);
-      if (n >= 0) return openVisited([shown.rest[n], ...shown.rest.filter((_, i) => i !== n)], tab.id);
-      if (!shown.asked && wantsOther(msg)) return openVisited(shown.rest, tab.id);
+      if (n >= 0) return openVisited([shown.rest[n], ...shown.rest.filter((_, i) => i !== n)], tab.id, heard);
+      if (!shown.asked && wantsOther(msg)) return openVisited(shown.rest, tab.id, heard);
     }
     const back = visitedRequest(msg);
     const again = back && await revisit(msg, back, tab.id, heard);
