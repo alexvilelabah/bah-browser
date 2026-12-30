@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { t } from '../i18n';
+import { fmtBytes } from '../torrent-bytes';
 
 // Card "Salvar ou Tocar" (estilo Brave/WebTorrent). Presentacional: recebe o estado do
 // torrent do App e chama window.electronAPI pra tocar/salvar. Streaming = <video> apontando
@@ -27,14 +28,6 @@ interface Props {
 const VIDEO_RE = /\.(mp4|m4v|webm|mkv|mov|avi|ogv|ogg|ts|m2ts|flv|wmv|mpg|mpeg|3gp)$/i;
 // Mesma família de executáveis que o download-manager bloqueia (não oferecer Salvar).
 const EXE_RE = /\.(exe|msi|bat|cmd|scr|com|pif|apk|dmg|pkg|deb|rpm|js|jse|vbs|vbe|wsf|ps1|jar|lnk|hta)$/i;
-
-function fmtBytes(n?: number): string {
-  if (!n || n <= 0) return '';
-  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let i = 0, v = n;
-  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
-  return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${u[i]}`;
-}
 
 export default function TorrentSheet({ torrent, onSetSaving, onClose }: Props) {
   const [playing, setPlaying] = useState<{ index: number; url: string } | null>(null);

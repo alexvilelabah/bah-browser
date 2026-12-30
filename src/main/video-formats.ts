@@ -204,9 +204,9 @@ export function buildVideoChoices(rawInfo: any): VideoChoices {
 export function formatBytes(n: number | undefined, decimalSep = ','): string {
   if (!n || !Number.isFinite(n) || n <= 0) return '';
   const MB = 1024 * 1024, GB = MB * 1024;
-  if (n >= GB) return `${(n / GB).toFixed(1).replace('.', decimalSep)} GB`;
+  if (n >= GB - MB / 2) return `${(n / GB).toFixed(1).replace('.', decimalSep)} GB`;
   if (n >= 100 * MB) return `${Math.round(n / MB)} MB`;
-  if (n >= MB) return `${(n / MB).toFixed(1).replace('.', decimalSep)} MB`;
+  if (n >= MB - 512) return `${(n / MB).toFixed(1).replace('.', decimalSep)} MB`;
   return `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
