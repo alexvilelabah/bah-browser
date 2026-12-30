@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { politeOrder, siteOrder } from '../../src/shared/site-order.ts';
+import { browseSearch, googleOrder, politeOrder, siteOrder } from '../../src/shared/site-order.ts';
 import { onlyThisProduct, sameProduct } from '../../src/shared/price-match.ts';
 
 const SITES = ['youtube', 'google', 'wikipedia', 'mercado livre', 'gmail', 'amazon', 'reddit', 'github'];
@@ -18,6 +18,32 @@ test('pesquisar dentro dele', () => {
   assert.deepEqual(ask('search for lofi beats on YouTube'), { kind: 'search', site: 'YouTube', what: 'lofi beats' });
   assert.deepEqual(ask('abre o youtube e procura aula de bateria'), { kind: 'search', site: 'youtube', what: 'aula de bateria' });
   assert.deepEqual(ask('procura no github por electron'), { kind: 'search', site: 'github', what: 'electron' });
+});
+
+test('disse "no Google": abre o Google com aquilo pesquisado', () => {
+  for (const m of ['pesquisar por filmes online grátis no Google', 'Pesquisa filmes online grátis. No Google.', 'pesquisa aí no Google: filmes online grátis', 'abre o Google e digita filmes online grátis',
+    'Eu quero que você pesquise no Google filmes online grátis', 'você pode pesquisar filmes online grátis no Google para mim?',
+    'Pesquisa por filmes online no Google. Não, filmes online grátis.', 'Abre o Google para mim e busca filmes online grátis.', 'Dá um Google em filmes online grátis'])
+    assert.deepEqual(ask(m), { kind: 'search', site: 'google', what: 'filmes online grátis' }, m);
+  for (const m of ['Search for free online movies on Google', 'search google for free online movies', 'google free online movies', 'do a google search for free online movies']) assert.equal(googleOrder(m)?.what, 'free online movies', m);
+  assert.equal(googleOrder('Búscame en Google hoteles en Madrid')?.what, 'hoteles en Madrid');
+  assert.equal(googleOrder('pesquisa no Google o melhor celular')?.what, 'o melhor celular');
+  // Depende da conversa ou tem mais serviço: a IA completa, mas no Google.
+  for (const m of ['pesquisa isso no Google', 'pesquisa no Google tênis e me diz o mais barato']) { assert.deepEqual(googleOrder(m), { what: null }, m); assert.equal(ask(m), null, m); }
+  // "Isso" é a pergunta de antes.
+  assert.equal(googleOrder('Pesquisa isso no Google.', 'quem fundou a Petrobras?')?.what, 'quem fundou a Petrobras');
+  assert.equal(googleOrder('search it on google', 'who founded Petrobras?')?.what, 'who founded Petrobras');
+  assert.equal(googleOrder('pesquisa isso no Google', 'e onde ele nasceu?')?.what, null);
+  for (const m of ['o que é o Google?', 'pesquisei no Google e não achei', 'procura no Google Maps uma padaria', 'Google Drive', 'google is down', 'pesquisa capivaras']) assert.equal(googleOrder(m), null, m);
+  assert.equal(ask('abre o Google')?.kind, 'open');
+});
+
+test('por voz, sem dizer Google: coisa para escolher abre; fato simples se responde', () => {
+  assert.equal(browseSearch('Pesquisa filmes online grátis.'), 'filmes online grátis');
+  assert.equal(browseSearch('find hotels in Miami'), 'hotels in Miami');
+  assert.equal(browseSearch('busca películas gratis'), 'películas gratis');
+  for (const m of ['pesquisa a cotação do dólar', 'pesquisa as notícias de hoje', 'procura quem ganhou o jogo', 'pesquisa sobre vulcões', 'search the news', 'qual a cotação do dólar?', 'procura outro', 'pesquisa isso',
+    'procura o vídeo do gato', 'procura um tênis e compra', 'filmes online grátis', 'pesquisa violão no youtube']) assert.equal(browseSearch(m), null, m);
 });
 
 test('fotos', () => {

@@ -7,6 +7,7 @@ import { t, getLang, setLang, LANGS, Lang } from '../i18n';
 import { BrowserAction, formatAction } from '../page-executor';
 import { AISettings, LocalProvider, LocalSettings } from '../store';
 import { resolveVisionMode, type VisionMode } from '../../shared/vision';
+import { googleOrder } from '../../shared/site-order';
 import { detectQuickAction, getInitialShortcutAction, commandHasExplicitUrl, opensKnownSite, pointsAtOpenScreen, vagueRequestKind } from '../site-knowledge';
 import { speak, stopSpeaking } from '../tts';
 import { VoiceChat, type Spoken, type VoiceMood } from '../voice-chat';
@@ -194,7 +195,7 @@ interface Props {
   /** Lixeira da conversa: esquecer também o que a IA guarda dela (perguntas e pedidos anteriores). */
   onClearChat: (tabId: string) => void;
   /** Pedido de criar, mudar ou abrir uma criação (jogo, site): quem cuida é o App. null = não é isso. */
-  onMake?: (message: string, heard?: boolean) => Promise<{ tabId: string; reply: string; sources?: Array<{ title: string; url: string; site?: string }>; sourcesLabel?: string; suggestedCommand?: string } | null>;
+  onMake?: (message: string, heard?: boolean, before?: string) => Promise<{ tabId: string; reply: string; sources?: Array<{ title: string; url: string; site?: string }>; sourcesLabel?: string; suggestedCommand?: string } | null>;
   /** Por aqui o App fala na conversa de uma aba quando a criação termina. */
   creation?: { onStop: () => void };   // criação trabalhando na aba que está na tela: o Enviar vira o Parar dela
   making?: boolean;   // há uma criação em andamento: a voz descansa
@@ -872,8 +873,9 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   const chatCancelRef = useRef<(() => void) | null>(null);
   const routeCommand = async (msg: string) => {
     busyRef.current = true;   // cobre a janela do classify; o run* despachado assume e limpa
+    const asked = feed.filter(x => x.kind === 'chat-user' || x.kind === 'task').at(-1) as { text: string } | undefined;   // "pesquisa isso no Google"
     // "Faz um jogo": a IA conectada escreve a página numa aba. Não ocupa a conversa: dá para usar as outras.
-    const made = await onMake?.(msg, heardNowRef.current).catch(() => null);
+    const made = await onMake?.(msg, heardNowRef.current, asked?.text).catch(() => null);
     if (made) {
       pendingSuggestionRef.current = made.suggestedCommand ?? null;
       stickToBottomRef.current = true;
@@ -931,7 +933,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     // URL/site explícito + verbo de ação ("abra X e busque", "go to Y and search") → é
     // navegação: roda o agente direto (alta confiança, 0 token). Garante que dar um site
     // não caia no classificador nem vire query-lixo de atalho (bug do feedback do tarkam).
-    if ((commandHasExplicitUrl(msg) && isImperativeAction(msg)) || opensKnownSite(msg)) { pendingSuggestionRef.current = null; runAgent(msg); return; }
+    if ((commandHasExplicitUrl(msg) && isImperativeAction(msg)) || opensKnownSite(msg) || googleOrder(msg)) { pendingSuggestionRef.current = null; runAgent(msg); return; }
     // "cria uma casa aqui": é pra FAZER na página aberta. O classificador respondia com um passo a passo.
     const worked = workedRef.current;
     const workedHere = !!worked && worked.tab === activeTabId && worked.title === activeTabTitle && Date.now() - worked.at < 10 * 60_000;

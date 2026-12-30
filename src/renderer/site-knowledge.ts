@@ -1,4 +1,4 @@
-import { politeOrder, siteOrder, startsByOpening } from '../shared/site-order';
+import { browseSearch, googleOrder, politeOrder, siteOrder, startsByOpening } from '../shared/site-order';
 import type { ObservedState } from './page-executor';
 import { getLang, googleLocaleParams } from './i18n';
 import { aiMayRecord } from './incognito';
@@ -133,16 +133,23 @@ function wikipediaSearch(command: string): string {
   return `https://${lang}.wikipedia.org/w/index.php?search={query}`;
 }
 
-/** Pedido que é só abrir ou pesquisar num site conhecido → endereço pronto, sem IA. */
-export function directSite(command: string, lang: string): { url: string; say: 'open' | 'search' | 'images'; site: string; what: string } | null {
+export const googleSearchUrl = (what: string): string => `https://www.google.com/search?${googleLocaleParams()}&pws=0&q=${encodeURIComponent(what)}`;
+
+/** Pedido que é só abrir ou pesquisar num site conhecido → endereço pronto, sem IA.
+ *  browse = falou sem estar dentro de um site: "pesquisa filmes grátis" também abre no Google. */
+export function directSite(command: string, lang: string, browse = false, before = ''): { url: string; say: 'open' | 'search' | 'images'; site: string; what: string } | null {
   const find = siteNamed;
-  const order = siteOrder(command, name => !!find(name));
-  if (!order) return null;
+  const order = siteOrder(command, name => !!find(name), before);
+  if (!order) {
+    const what = browse ? browseSearch(command) : null;
+    return what ? { url: googleSearchUrl(what), say: 'search', site: 'Google', what } : null;
+  }
   if (order.kind === 'images') return { url: `https://www.google.com/search?${googleLocaleParams()}&pws=0&udm=2&q=${encodeURIComponent(order.what)}`, say: 'images', site: 'Google', what: order.what };
   const site = find(order.site)!;
   const label = SITE_LABEL[site.id] ?? site.id[0].toUpperCase() + site.id.slice(1);
   if (order.kind === 'open') return { url: site.url, say: 'open', site: label, what: '' };
-  if (!site.searchUrl || site.id === 'google') return null;   // "pesquisa X no Google" quer a resposta, que vem na conversa
+  if (!site.searchUrl) return null;
+  if (site.id === 'google') return { url: googleSearchUrl(order.what), say: 'search', site: label, what: order.what };
   const base = site.id === 'wikipedia' ? `https://${lang}.wikipedia.org/w/index.php?search={query}` : site.searchUrl;
   return { url: base.replace('{query}', encodeURIComponent(site.id === 'mercadolivre' ? order.what.replace(/\s+/g, '-') : order.what)), say: 'search', site: label, what: order.what };
 }
@@ -244,6 +251,8 @@ export function getInitialShortcutAction(command: string): { action: { type: 'na
   // deixa o agente navegar pra URL que ele pediu. (Gmail compose acima continua, pois
   // e-mail não conta como URL.)
   if (commandHasExplicitUrl(command)) return null;
+  // "Pesquisa isso no Google": o que é "isso" está na conversa, quem escreve a busca é a IA.
+  if (googleOrder(command)?.what === null) return null;
 
   const site = findShortcutForCommand(command) ?? (asksToClick(command) ? null : inferShortcutFromIntent(command));
   if (!site) return null;
@@ -315,7 +324,10 @@ function parseCount(n: string): number {
 function stripAgentMeta(s: string): string {
   let out = (s || '')
     .replace(/[\s,]+(?:dentro\s+d[oa]\s+q(?:ue)?|no\s+q(?:ue)?|d[oa]\s+jeito\s+q(?:ue)?|o\s+q(?:ue)?|se|caso|contanto\s+q(?:ue)?)\s+(?:voc[eê]s?|vc)?\s*(?:pode|puder|poder|consegue|conseguir|der|quiser|achar|encontrar|fizer|fazer|consiga|poss[ií]vel)\b.*$/i, '')
-    .replace(/[\s,]+(?:por\s+favor|pfv|pf)\b.*$/i, '');
+    .replace(/[\s,]+(?:por\s+favor|pfv|pf)\b.*$/i, '')
+    // "no Google" diz ONDE procurar, não o que: ia junto para dentro da busca.
+    .replace(/[\s,]+(?:(?:a[ií]|l[aá])\s+)?(?:no|pelo|on|en)\s+google(?!\s*(?:maps?|drive|docs|fotos|photos|play|chrome|meet))(?=[\s,.:;!?]|$)[,:]?/i, '')
+    .replace(/[\s,]+(?:e|and|y)\s+(?:me\s+)?(?:diz|diga|fal[ae]|mostr[ae]|tell|show|dime)(?:\s+me)?(?=\s+(?:o|os|qual|quanto|the|how|el|cu[aá]nto)\s)/i, '');
   // Cortesia no COMEÇO ("oi", "por favor,", "vc pode me ajudar a…", "can you help me…",
   // "puedes ayudarme a…"): tira o enquadramento educado e deixa só o pedido real.
   // Sem isso, "vc pode me ajudar a encontrar um rtx 5070ti com preço barato ?" virava a
@@ -908,7 +920,8 @@ export function detectQuickAction(command: string, opts?: { forceImage?: boolean
   // grudado num verbo de CONTROLE/CONVERSA (pausar, saber, comentar, curtir…). Sem isto,
   // "quero pausar a música" e "quero saber quem canta" viravam download só por causa do
   // 'quero'. Só entra em ação quando não há verbo FORTE de baixar (hasHardDl) na frase.
-  const NOT_ACQUIRE_VERB = /\b(pausar|pause|parar|paus[ae]|stop|stopping|saber|know|knowing|conversar|comentar|comment|commenting|curtir|like|liking|dizer|say|saying|contar|tell|telling|perguntar|ask|asking)\b/;
+  // "Quero PESQUISAR filmes online" baixava um vídeo qualquer do YouTube: pesquisar também não é baixar.
+  const NOT_ACQUIRE_VERB = /\b(pesquis\w+|procur\w+|busc\w+|busqu\w+|search\w*|look\s+(?:up|for)|pausar|pause|parar|paus[ae]|stop|stopping|saber|know|knowing|conversar|comentar|comment|commenting|curtir|like|liking|dizer|say|saying|contar|tell|telling|perguntar|ask|asking)\b/;
   const hasGet = /\b(baix\w*|baj\w*|download|downloading|salv\w*|pega\w*|quero|queria|gostaria|arruma|consegue|descarg\w*|quiero|guard\w*|save|saving|get|getting|grab|grabbing|fetch|want|need)\b/.test(n)
     && !(!hasHardDl && NOT_ACQUIRE_VERB.test(n));
   // "quero VER o vídeo" / "quero OUVIR a música" é consumo, não download — só
