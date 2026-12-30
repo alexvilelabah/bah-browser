@@ -27,6 +27,12 @@ test('acha o que a pessoa já abriu, do jeito que ela falar', () => {
   assert.equal(best('open that video card page I saw, rtx 5070').site, 'www.kabum.com.br');
   assert.equal(best('abre aquella receta que vimos de bolo de cenoura').site, 'www.tudogostoso.com.br');
 });
+test('inglês e espanhol do dia a dia', () => {
+  for (const [m, site] of [['Pull up that video card I was checking out, the RTX 5070', 'www.kabum.com.br'], ['¿Cuál era la página esa de la receta de bolo de cenoura que estaba mirando?', 'www.tudogostoso.com.br'], ['Which RTX card was I looking at the other day?', 'www.kabum.com.br'], ['¿En qué página vi lo del bolo de cenoura?', 'www.tudogostoso.com.br']])
+    assert.equal(best(m).site, site, m);
+  for (const m of ['Say that again', 'Do it again but in blue', 'Go back', 'Inténtalo otra vez', 'Escríbelo otra vez pero más corto', 'Play some Tupac', 'Pon una canción de Shakira', '¿Dónde puedo comprar un taladro?'])
+    assert.equal(visitedRequest(m, NOW), null, m);
+});
 test('erra o dia, chama de arquivo: acha igual', () => {
   assert.equal(best('A gente viu um filme do De Volta para o Futuro, acho que faz uns 2 dias. Verifica para mim se tu encontra nos arquivos.').site, 'www.tokyvideo.com');
   assert.equal(best('abre aquele bolo de cenoura que eu vi ontem').site, 'www.tudogostoso.com.br', 'foi há 3 dias, mas o nome é este');

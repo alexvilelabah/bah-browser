@@ -16,29 +16,32 @@ const YOU = String.raw`(?:tu|voce|vc|ce|you)`;
 const HAD = String.raw`(?:(?:ja|tinha|tinhamos|tava|tavamos|estava|estavamos|had|just|were|was|habia|habiamos|estaba|estabamos)\s+)*`;
 const SAW = String.raw`(?:via|viamos|fazendo|pesquisando|procurando|comprando|looking at|doing|using|buying|haciendo|playing on|searched|liked|pesquisei|pesquisou|pesquisamos|procurei|procurou|procuramos|gostei|gostou|gostamos|curti|busque|vi|viu|vimos|vendo|visto|assisti|assistiu|assistimos|assistindo|assistido|abri|abriu|abrimos|aberto|li|leu|lemos|lendo|lido|entrei|entrou|entramos|entrado|visitei|visitou|visitamos|visitado|achei|achou|achamos|achado|encontrei|encontrou|encontramos|encontrado|acessei|acessou|acessamos|olhei|olhou|olhamos|olhando|joguei|jogou|jogamos|jogando|usei|usou|usamos|usando|saw|seen|watched|watching|opened|read|reading|visited|found|looked at|went to|used|played|viste|viendo|mire|miramos|mirando|abriste|abierto|lei|leimos|leyendo|entre|entraste|visite|encontre|encontraste)`;
 const LINK = String.raw`(?:que|onde|aonde|donde|where|that|which|when|quando)`;
-const MINE = new RegExp(String.raw`(?<![a-z])did (?:i|we) (?:see|watch|read|find|open|visit)(?![a-z])|(?<![a-z])(?:${LINK}\s+(?:e\s+que\s+)?${WHO}|${WHO}|${LINK})\s+${HAD}${SAW}(?![a-z])(?:\s+(?:la|ai|ali|there))?`);
+// "Que eu tava comparando", "que estuve leyendo", "I was checking out": qualquer verbo serve, não só os da lista.
+const DOING = String.raw`(?:${LINK}\s+)?(?:(?:eu|a gente|nos|yo|nosotros)\s+)?(?:tava|tavamos|estava|estavamos|andava|estaba|estabamos|estuve|estuvimos|andaba)\s+(?!faz|cri|haci|cre)[a-z]+[aeiy]ndo|(?:${LINK}\s+)?(?:(?:i|we)\s+(?:was|were)|(?:was|were)\s+(?:i|we))\s+(?!mak|build|creat|go|wonder|think|try)[a-z]+ing(?:\s+(?:out|at|for|on|up|about))?`;
+const LIKED = String.raw`(?:pagina|sitio|web|site|website|donde|video|peli(?:cula)?)\s+(?:vi|vimos|lei|leimos|encontre|busque|jugue|jugamos|compre)|que\s+(?:tu\s+|voce\s+)?me\s+(?:gust|sali|aparec|mostr|ensen|ofrec|recomend)[a-z]+|que\s+(?:me\s+)?apareceu|(?:that\s+)?(?:i|we)\s+had\s+(?:open|on|up)`;
+const MINE = new RegExp(String.raw`(?<![a-z])(?:${DOING}|${LIKED})(?![a-z])|(?<![a-z])did (?:i|we) (?:see|watch|read|find|open|visit)(?![a-z])|(?<![a-z])(?:${LINK}\s+(?:e\s+que\s+)?${WHO}|${WHO}|${LINK})\s+${HAD}${SAW}(?![a-z])(?:\s+(?:la|ai|ali|there))?`);
 const YOURS = new RegExp(String.raw`(?<![a-z])(?:${LINK}\s+(?:e\s+que\s+)?)?${YOU}\s+${HAD}${SAW}(?![a-z])(?:\s+(?:pra|para|for)\s+(?:mim|me|nos|a gente))?`);
 
 const THING = String.raw`(?:sites?|paginas?|filmes?|videos?|series?|episodios?|desenhos?|receitas?|noticias?|materias?|artigos?|textos?|jogos?|lojas?|produtos?|anuncios?|cursos?|aulas?|links?|movies?|films?|shows?|recipes?|articles?|news|pages?|websites?|games?|stores?|shops?|products?|ads?|courses?|sitios?|peliculas?|recetas?|juegos?|tiendas?|productos?)`;
-const THAT = String.raw`(?:d|n)?(?:aquel[ea]s?|aquell?[ao]?s?)|that|those`;
+const THAT = String.raw`(?:d|n)?(?:aquel[ea]s?|aquell?[ao]?s?)|that|those|(?<=(?<![a-z])(?:el|la|los|las)\s+[a-z]{3,}\s)es[ea]s?|(?<=(?<![a-z])los\s+[a-z]{3,}\s)esos`;   // "la receta esa"
 // O microfone troca o começo ("Bah, abre" vira "Pá, abre"): aceita uma palavrinha qualquer na frente.
-const POLITE = String.raw`^\s*(?:[a-z]{1,3}[\s,]+)?(?:(?:bah|eu|ok|ei|oi|ola|agora|entao|tipo|e|ah|por favor|please|now|hey|pode|poderia|consegue|da (?:pra|para)|can you|could you|puedes|(?:[a-z]{1,6}\s+)?(?:consegue|tem como|sera que da (?:pra|para))|quero|queria|gostaria de|preciso|i want to|i need to|i'd like to|quiero|me|vamos|bora|let's)[\s,]+)*`;
-const OPEN = new RegExp(String.raw`${POLITE}(?:abr[aei]|abriu|abrir|continu[ae]|continuar|termin[ae]r?(?: de)?|keep|continue|reabr[aei]|reabrir|volt[ae]|voltar|bot[ae]|botar|coloc[ae]|colocar|mostr[ae]|mostrar|leva|vai|ir|entr[ae]|entrar|acess[ae]|acessar|ach[ae]|achar|encontr[ae]|encontrar|procur[ae]|procurar|busc[ae]|buscar|localiz[ae]|ver|assistir|rever|open|reopen|go(?: back)?|take|show|find|pull up|watch|see|vuelve|volver|muestra|encuentra|abreme)(?![a-z])`);
+const POLITE = String.raw`^\s*(?:[a-z]{1,3}[\s,]+)?(?:(?:bah|eu|ok|ei|oi|ola|agora|entao|tipo|e|ah|por favor|please|now|hey|pode|poderia|consegue|da (?:pra|para)|can you|could you|puedes|(?:[a-z]{1,6}\s+)?(?:consegue|tem como|sera que da (?:pra|para))|quero|queria|gostaria de|preciso|i want to|i need to|i'd like to|quiero|me|oye|che|a ver|yo|quisiera|vamos a|vamos|bora|let's|let me|i wanna)[\s,]+)*`;
+const OPEN = new RegExp(String.raw`${POLITE}(?:abr[aei]|abriu|abrir|continu[ae]|continuar|termin[ae]r?(?: de)?|keep|continue|reabr[aei]|reabrir|volt[ae]|voltar|bot[ae]|botar|coloc[ae]|colocar|mostr[ae]|mostrar|leva|vai|ir|entr[ae]|entrar|acess[ae]|acessar|ach[ae]|achar|encontr[ae]|encontrar|procur[ae]|procurar|busc[ae]|buscar|localiz[ae]|ver|assistir|rever|open|reopen|go(?: back)?|take|show|find|pull up|watch|see|bring|get|give me|gimme|put|check|vuelve|volver|muestra(?:me)?|encuentra(?:me)?|abre(?:me)?|abrime|regresa(?:me)?|lleva(?:me)?|devuelve(?:me)?|pasa(?:me)?|trae(?:me)?|retom(?:a|ar|e)|pon(?:me|er)?|busca(?:me)?|ensena(?:me)?)(?![a-z])`);
 const WHERE = new RegExp(String.raw`(?<![a-z])(?:a?onde|donde|where|cade|did (?:i|we))(?![a-z])|(?<![a-z])como\s+(?:e\s+que\s+)?(?:era|e|foi|se\s+cham\w+|cham\w+)\s+(?:mesmo\s+)?(?:o\s+)?(?:nome\s+)?(?=(?:d)?aquel)|(?<![a-z])(?:qual|quais|que|cual|what's|what|which)\s+(?:(?:e|era|foi|is|was|es|fue|sao|eram)\s+)?(?:mesmo\s+)?(?:que\s+(?:era|foi|e)\s+)?(?:(?:o|a|os|as|the|el|la|nome (?:do|da)|name of the)\s+)?(?:(?:${THAT})\s+)?(?:(?:o\s+)?nome\s+)?(?:ultim[oa]\s+|last\s+)?${THING}(?![a-z])`);
 const REMEMBER = new RegExp(String.raw`${POLITE}(?:voce\s+|tu\s+|do you\s+)?(?:se\s+)?(?:lembra[rs]?|lembrar qual|remember|te acuerdas|recuerdas)(?![a-z])`);
 const HAS_THAT = new RegExp(String.raw`(?<![a-z])(?:${THAT})(?![a-z])`);
 const HAS_THING = new RegExp(String.raw`(?<![a-z])${THING}(?![a-z])`);
 /** "Aquele filme que a gente viu, o Interestelar, abre ele": a ordem vem depois. */
 const OPEN_LATER = /[.,;!?]\s*(?:e\s+)?(?:abr[aei]|abrir|bota|coloca|mostra|open|show|abre(?:la|lo)?)(?![a-z])|(?<![a-z])(?:abre|abrir|bota|coloca|open)\s+(?:el[ea]|ess[ea]|it|that|la|lo|(?:pra|para) mim)(?:\s+(?:de novo|again|(?:pra|para) mim|ai))?\s*[.!?]*$/;
-const AGAIN = /(?<![a-z])(?:de novo|outra vez|novamente|again|otra vez|de nuevo)(?![a-z])/;
+const AGAIN = /(?<![a-z])(?:de antes|de sempre|de siempre|da outra vez|da ultima vez|de vuelta|de volta(?! (?:para|pro|pra|ao))|la otra vez|la ultima vez|from (?:before|earlier|last time|the other day)|last time|earlier|de novo|outra vez|novamente|again|otra vez|de nuevo)(?![a-z])/;
 const HISTORY = /(?<![a-z])(?:(?:ai\s+)?(?:n[oa]|do|in|from|en|del?)\s+)?(?:(?:o|meu|my|the|el|mi)\s+)?(?:historico|history|historial)(?![a-z])|(?<![a-z])nos (?:(?:teus|seus|meus) )?arquivos(?![a-z])/;
 /** Fala de algo que ela já fez ("que eu tava de olho", "cadê", "fechei sem querer"): sozinho não prova nada, mas vale perguntar à IA local. */
-const LOST = /(?<![a-z])(?:fechei|fechou|perdi|closed|lost|cerre)(?![a-z])/;
-const DID = /(?<![a-z])(?:(?:eu|a gente|nos|yo)\s+(?:ja\s+|quase\s+)?(?!(?:vou|sou|estou|dou|queria|gostaria|podia|poderia|ali|ai|aqui|si)(?![a-z]))[a-z]*(?:ei|i|ou|amos|emos|imos|ava|ia|inha|ado|ido|ndo)|cade|parei|onde (?:e que )?(?:tava|estava|foi)|(?:i|we)\s+(?:was|were|had|[a-z]+ed|left|began|saw|did)|deje)(?![a-z])/;
+const LOST = /(?<![a-z])(?:fechei|fechou|perdi|(?:i|accidentally|just)\s+closed?|lost|cerre|se me (?:cerro|fue|perdio)|no encuentro|can't (?:find|remember))(?![a-z])/;
+const DID = /(?<![a-z])(?:(?:eu|a gente|nos|yo)\s+(?:ja\s+|quase\s+)?(?!(?:vou|sou|estou|dou|queria|gostaria|podia|poderia|ali|ai|aqui|si)(?![a-z]))[a-z]*(?:ei|i|ou|amos|emos|imos|ava|ia|inha|ado|ido|ndo)|cade|parei|me quede|donde (?:quedo|quede|estaba)|left off|onde (?:e que )?(?:tava|estava|foi)|(?:i|we)\s+(?:was|were|had|[a-z]+ed|left|began|saw|did)|deje)(?![a-z])/;
 /** Voltar e continuar quase sempre falam do que já estava aberto. */
-const RESUME = /(?<![a-z])(?:reabr\w+|continu\w+|termin\w+|volt[ae]r?|reopen|resume watching|back to|vuelve|volver|seguir viendo)(?![a-z])/;
+const RESUME = /(?<![a-z])(?:reabr\w+|continu\w+|retom\w+|termin\w+|volt[ae]r?|reopen|(?:finish|keep|resume|continue)\s+(?:watching|reading|playing)|never finished|(?:back|pull|bring|open)\s+(?:it\s+|that\s+)?(?:to|up|back)|vuelv\w+|volver|regres\w+|seguir\s+\w+ndo)(?![a-z])/;
 /** Começo que nunca é "volta para aquela página": preço, opinião, criar, tocar, mexer na página de agora. */
-const NOT_THAT = /^\s*(?:(?:bah|ok|ei|oi|e|agora)[\s,]+)*(?:quant[oa]s?|quem|por ?que|quando|faz|faca|cria|toca|clica|fecha|escreve|preenche|compra|baixa|manda|para|pausa|resume|traduz|explica|tenta|repete|responde|fala|diz|conta|mas|aumenta|diminui|try|repeat|tell|say|where can|onde (?:eu )?(?:posso|consigo|compro|vende)|o que (?:tu|voce) ach|how|who|why|when|make|create|play|click|close|write|buy|download|send|stop|cuanto|quien|haz|cierra)(?![a-z])/;
+const NOT_THAT = /^\s*(?:(?:bah|ok|ei|oi|e|agora)[\s,]+)*(?:quant[oa]s?|quem|por ?que|quando|faz|faca|cria|toca|clica|fecha|escreve|preenche|compra|baixa|manda|para|pausa|resume|traduz|explica|tenta|repete|responde|fala|diz|conta|mas|aumenta|diminui|try|repeat|tell|say|do (?:that|it|this)|hazlo|intenta\w*|escribelo|escribe|cuenta\w*|repite\w*|where can|onde (?:eu )?(?:posso|consigo|compro|vende)|o que (?:tu|voce) ach|how|who|why|when|make|create|play|click|close|write|buy|download|send|stop|cuanto|quien|haz|cierra)(?![a-z])/;
 const MUSIC = /(?<![a-z])(?:musicas?|songs?|cancion(?:es)?|playlists?|album|albuns)(?![a-z])/;
 const WHEN = /(?<![a-z])(?:(anteontem|anteayer|the day before yesterday)|(ontem(?: a noite| de noite| a tarde| de tarde| de manha)?|yesterday|last night|ayer)|(hoje(?: de manha| cedo| mais cedo| a tarde)?|mais cedo|agora ha pouco|agora a pouco|ainda agora|earlier(?: today)?|today|this morning|hoy)|(na semana passada|semana passada|last week|la semana pasada)|(no mes passado|mes passado|last month|el mes pasado)|(?:(?:acho que |i think )?(?:ja )?(?:faz|ha|tem|hace)\s+(?:uns?|umas?|unos)?\s*(?:\d+|dois|duas|tres|two|three|dos|poucos|alguns)?\s*(?:dias?|semanas?)|(?:a few|two|three|\d+) (?:days|weeks) ago|(?:n?o |n?esses |the |el )?(?:outro dia|outros dias|dias|other day|otro dia)))(?![a-z])/;
 // Outros lugares ou outro serviço: arquivo baixado, e-mail, aba aberta, a página de agora, endereço escrito, "e compra".
@@ -61,10 +64,12 @@ const DAY = 86_400_000;
 
 /** O pedido é de achar algo que a pessoa já abriu? null = é outra coisa. */
 export function visitedRequest(msg: string, now = Date.now()): VisitedRequest | null {
-  const said = String(msg || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  const said = String(msg || '').normalize('NFC').replace(/[¿¡]/g, ' ').replace(/\s+/g, ' ').trim();
   const text = plain(said);
   if (text.length < 8 || text.length > 240 || (ELSEWHERE.test(text.replace(HISTORY, ' ')) && !LOST.test(text)) || TASK.test(text)) return null;
-  const open = OPEN.test(text), where = WHERE.test(text), remember = REMEMBER.test(text);
+  // "Qual placa de vídeo eu tava vendo?", "which card was I looking at?"
+  const which = new RegExp(`${POLITE}(?:em |en |in |on |no |na )?(?:qual|quais|que|cual|cuales|which|what)(?![a-z])`).test(text) && new RegExp(`(?<![a-z])(?:${DOING})(?![a-z])`).test(text);
+  const open = OPEN.test(text), where = which || WHERE.test(text), remember = REMEMBER.test(text);
   const that = HAS_THAT.test(text), thing = HAS_THING.test(text), when = WHEN.exec(text);
   const mine = MINE.test(text), past = mine || YOURS.test(text);
   const later = OPEN_LATER.test(text), again = AGAIN.test(text), history = HISTORY.test(text);
@@ -76,7 +81,9 @@ export function visitedRequest(msg: string, now = Date.now()): VisitedRequest | 
     : remember && that && (past || thing);
   const soft = !yes && open && (that || again);
   // Cada um fala de um jeito: "eu tinha visto uma lasanha, bota ela aí". Se tem cara, a IA local decide.
-  const guess = !yes && !soft && (mine || that || remember || (again && (thing || keywords(text).length > 1)) || DID.test(text) || LOST.test(text) || RESUME.test(text)) && text.length <= 160 && !NOT_THAT.test(text);
+  // "De novo, mas mais curto" é refazer o que a IA fez, não voltar a uma página.
+  const redo = /(?<![a-z])(?:de novo|outra vez|again|otra vez|de nuevo)[\s,]+(?:mas|so que|but|pero|sem|sin|without|com|con|with|em|en|in)(?![a-z])/.test(text) && !past;
+  const guess = !yes && !soft && !redo && (mine || that || remember || (again && (thing || keywords(text).length > 1)) || DID.test(text) || LOST.test(text) || RESUME.test(text)) && text.length <= 160 && !NOT_THAT.test(text);
   if (!yes && !soft && !guess) return null;
   // Tira a parte do "abre… que a gente viu… ontem" e fica com o assunto, com e sem acento.
   let rest = text, what = said.length === text.length ? said : text;
