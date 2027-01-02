@@ -17,7 +17,8 @@ const OTHER = 'light' as const;
 
 function size(bytes: number): string {
   const n = (v: number, d: number) => v.toLocaleString(getLang(), { maximumFractionDigits: d });
-  return bytes >= 1e9 ? `${n(bytes / 1e9, 1)} GB` : `${n(Math.round(bytes / 1e6), 0)} MB`;
+  const [gb, mb] = getLang() === 'ru' ? ['ГБ', 'МБ'] : ['GB', 'MB'];
+  return bytes >= 1e9 ? `${n(bytes / 1e9, 1)} ${gb}` : `${n(Math.round(bytes / 1e6), 0)} ${mb}`;
 }
 const silent = () => 0;
 

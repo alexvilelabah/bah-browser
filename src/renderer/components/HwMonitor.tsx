@@ -1,7 +1,7 @@
 // Medidor do computador na barra de cima: CPU, RAM e placa de vídeo, a cada 2 s. O botão de
 // encolher DESLIGA de verdade (o main para de medir) e fica um "desligado" pra ligar de novo.
 import React, { useEffect, useState } from 'react';
-import { t } from '../i18n';
+import { t, units } from '../i18n';
 
 interface Stats {
   cpu: number | null;
@@ -41,11 +41,11 @@ export default function HwMonitor() {
   return (
     <div className="hw-mon" data-testid="hw-mon" title={t('hw.title') + (g?.name ? `\n${g.name}${g.watts !== null ? ` · ${Math.round(g.watts)} W` : ''}` : '')}>
       <span className="hw-item"><b>CPU</b>{s?.cpu != null ? `${s.cpu}%` : '…'}</span>
-      <span className={`hw-item hw-ram${ramPct >= 0.9 ? ' warn' : ''}`}><b>RAM</b>{s ? `${Math.round(s.ramUsedGb)}/${Math.round(s.ramTotalGb)} GB` : '…'}</span>
+      <span className={`hw-item hw-ram${ramPct >= 0.9 ? ' warn' : ''}`}><b>RAM</b>{s ? units(`${Math.round(s.ramUsedGb)}/${Math.round(s.ramTotalGb)} GB`) : '…'}</span>
       {g && (
         <span className="hw-item">
           <b>GPU</b>{g.util}%
-          <span className="hw-gpu-extra"> · {g.memUsedGb.toFixed(0)}/{g.memTotalGb.toFixed(0)} GB</span>
+          <span className="hw-gpu-extra"> · {g.memUsedGb.toFixed(0)}/{g.memTotalGb.toFixed(0)} {units('GB')}</span>
           {g.temp !== null && <span className={g.temp >= 85 ? 'hot' : g.temp >= 75 ? 'warn' : ''}> · {g.temp}°C</span>}
         </span>
       )}

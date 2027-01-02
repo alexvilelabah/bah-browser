@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { t } from '../i18n';
+import { getLang, t } from '../i18n';
 
 interface Monitor {
   id: string;
@@ -22,6 +22,12 @@ const NOTIFY_KINDS: NotifyKind[] = ['trigger', 'change', 'error'];
 
 const INTERVALS = [5, 15, 30, 60, 120, 360, 720, 1440];
 
+/** "A cada 2 h". Em russo a unidade é em cirílico e "1 h" é outra forma (каждый час). */
+function every(min: number): string {
+  if (getLang() !== 'ru') return `${t('mon.every')} ${fmtInterval(min)}`;
+  if (min === 60) return 'Каждый час';
+  return `${t('mon.every')} ${min < 60 ? `${min} мин` : `${(min / 60).toLocaleString('ru')} ч`}`;
+}
 function fmtInterval(min: number): string {
   if (min < 60) return `${min} min`;
   if (min % 60 === 0) return `${min / 60} h`;
@@ -84,7 +90,7 @@ export default function MonitorsPanel({ onClose }: { onClose: () => void }) {
         <textarea className="mon-input mon-cond" placeholder={t('mon.phCond')} value={condition} onChange={e => setCondition(e.target.value)} rows={2} />
         <div className="mon-form-row">
           <select className="mon-input mon-interval" value={intervalMin} onChange={e => setIntervalMin(Number(e.target.value))}>
-            {INTERVALS.map(v => <option key={v} value={v}>{t('mon.every')} {fmtInterval(v)}</option>)}
+            {INTERVALS.map(v => <option key={v} value={v}>{every(v)}</option>)}
           </select>
         <div className="mon-notify" role="group" aria-label={t('mon.notify.title')}>
           <span className="mon-notify-label">{t('mon.notify.title')}</span>
@@ -112,7 +118,7 @@ export default function MonitorsPanel({ onClose }: { onClose: () => void }) {
               <div className="mon-item-url" title={m.url}>{m.url}</div>
               {m.lastValue && <div className="mon-item-val" title={m.lastNote || ''}>{m.lastValue}</div>}
               <div className="mon-item-actions">
-                <span className="mon-item-meta">{t('mon.every')} {fmtInterval(m.intervalMin)}{m.lastRun ? ` · ${t('mon.last')} ${fmtTime(m.lastRun)}` : ''}</span>
+                <span className="mon-item-meta">{every(m.intervalMin)}{m.lastRun ? ` · ${t('mon.last')} ${fmtTime(m.lastRun)}` : ''}</span>
                 <div className="mon-item-btns">
                   <button onClick={() => runNow(m)} title={t('mon.checkNow')}>↻</button>
                   <button onClick={() => toggle(m)} title={m.enabled ? t('mon.pause') : t('mon.resume')}>{m.enabled ? '⏸' : '▶'}</button>

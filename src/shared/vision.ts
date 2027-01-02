@@ -175,22 +175,24 @@ const RX_IMAGE_INTENT = wordRx([
   'diagram(?:a|as|s)?', 'logos?', 'banners?', 'thumbnails?', 'miniaturas?', 'icons?', '[íi]cones?', 'iconos?',
   'colou?rs?', 'cor(?:es)?', 'layout', 'look(?:s)? like', 'parece(?:m)?', 'describ\\p{L}*', 'descrev\\p{L}*',
   'what is this', 'what does (?:this|it) look', 'o que (?:é|e) (?:isso|isto|essa|esta)', 'qu[ée] es (?:esto|eso)',
+  'картин\\p{L}*', 'изображени\\p{L}*', 'рисун\\p{L}*', 'фото\\p{L}*', 'скриншот\\p{L}*', 'логотип\\p{L}*', 'график\\p{L}*', 'диаграмм\\p{L}*', 'цвет\\p{L}*', 'что это', 'как выглядит', 'опиши',
 ].join('|'));
 
-const RX_IMAGE_WORD = wordRx('imagem|imagens|imagen(?:es)?|images?|fotos?|pictures?|photos?|screenshots?|capturas?|print');
+const RX_IMAGE_WORD = wordRx('imagem|imagens|imagen(?:es)?|images?|fotos?|pictures?|photos?|screenshots?|capturas?|print|картин\\p{L}*|изображени\\p{L}*|фото\\p{L}*|скриншот\\p{L}*');
 const RX_TEXT_WORD = wordRx([
   'texto', 'text', 'escrit\\p{L}*', 'letters?', 'letras?', 'caracter\\p{L}*', 'palavras?', 'palabras?', 'words?',
   'n[úu]meros?', 'numbers?', 'd[íi]git\\p{L}*', 'read', 'ler', 'leer', 'leia', 'l[êe]', 'lee', 'diga', 'say',
   'transcri\\p{L}*', 'extra(?:ct|i|e)\\p{L}*', 'c[óo]dig\\p{L}*', 'codes?', 'captcha', 'urls?', 'links?',
   'endere[çc]o', 'direcci[óo]n', 'address',
+  'текст\\p{L}*', 'написан\\p{L}*', 'букв\\p{L}*', 'слов\\p{L}*', 'цифр\\p{L}*', 'прочита\\p{L}*', 'код', 'адрес',
 ].join('|'));
 
-/** Question is about what a picture LOOKS like (en/pt/es) — needs pixels, not OCR. */
+/** Question is about what a picture LOOKS like (en/pt/es/ru) — needs pixels, not OCR. */
 export function looksLikeVisualIntent(text: string): boolean {
   return RX_IMAGE_INTENT.test(text || '');
 }
 
-/** Question is about TEXT rendered in an image (en/pt/es). Fixes the old
+/** Question is about TEXT rendered in an image (en/pt/es/ru). Fixes the old
  *  Portuguese-only gate that silently never fired for English commands. */
 export function looksLikeTextReadIntent(text: string): boolean {
   const t = text || '';

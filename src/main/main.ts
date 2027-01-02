@@ -75,15 +75,16 @@ import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 setDefaultAutoSelectFamilyAttemptTimeout(3000);
 
 // ── i18n do processo principal: menus nativos (clique-direito, Alt) e diálogos
-// seguem o idioma do SO, como o Chrome. Base pt/es/en; cai pro inglês. ──
-function mainLang(): 'en' | 'pt' | 'es' {
+// seguem o idioma do SO, como o Chrome. Base pt/es/ru/en; cai pro inglês. ──
+function mainLang(): 'en' | 'pt' | 'es' | 'ru' {
   let l = 'en';
   try { l = (app.getLocale() || 'en').toLowerCase(); } catch {}
   if (l.startsWith('pt')) return 'pt';
   if (l.startsWith('es')) return 'es';
+  if (l.startsWith('ru')) return 'ru';
   return 'en';
 }
-const MAIN_STRINGS: Record<'en' | 'pt' | 'es', Record<string, string>> = {
+const MAIN_STRINGS: Record<'en' | 'pt' | 'es' | 'ru', Record<string, string>> = {
   en: {
     'ctx.copy': 'Copy', 'ctx.cut': 'Cut', 'ctx.paste': 'Paste', 'ctx.selectAll': 'Select all',
     'ctx.copyLink': 'Copy link address', 'ctx.reload': 'Reload', 'ctx.inspect': 'Inspect',
@@ -260,6 +261,65 @@ const MAIN_STRINGS: Record<'en' | 'pt' | 'es', Record<string, string>> = {
     'mnu.clearData': 'Borrar datos de navegación…',
     'mnu.print': 'Imprimir…', 'pdf.dlg.title': 'Guardar como PDF', 'pdf.dlg.filter': 'Documento PDF', 'pdf.fallbackName': 'pagina',
     'pdf.dlg.replace': '{name} ya existe. ¿Desea reemplazarlo?', 'pdf.dlg.replaceYes': 'Reemplazar', 'pdf.dlg.replaceNo': 'Cancelar',
+  },
+  ru: {
+    'ctx.copy': 'Копировать', 'ctx.cut': 'Вырезать', 'ctx.paste': 'Вставить', 'ctx.selectAll': 'Выделить всё',
+    'ctx.copyLink': 'Копировать адрес ссылки', 'ctx.reload': 'Обновить', 'ctx.inspect': 'Посмотреть код',
+    'ctx.searchFor': 'Искать через {engine}: «{text}»', 'ctx.openIncognito': 'Открыть ссылку во вкладке инкогнито',
+    'mnu.navigate': 'Навигация', 'mnu.newTab': 'Новая вкладка', 'mnu.closeTab': 'Закрыть вкладку', 'mnu.reopenTab': 'Открыть закрытую вкладку',
+    'mnu.newIncognito': 'Новая вкладка инкогнито',
+    'mnu.focusUrl': 'Перейти в адресную строку', 'mnu.reload': 'Обновить', 'mnu.reloadF5': 'Обновить (F5)',
+    'mnu.back': 'Назад', 'mnu.forward': 'Вперёд', 'mnu.bookmark': 'Добавить в закладки', 'mnu.find': 'Найти на странице',
+    'mnu.zoomIn': 'Увеличить', 'mnu.zoomOut': 'Уменьшить', 'mnu.zoomReset': 'Сбросить масштаб', 'mnu.history': 'История', 'mnu.downloads': 'Загрузки',
+    'mnu.nextTab': 'Следующая вкладка', 'mnu.prevTab': 'Предыдущая вкладка', 'mnu.tab': 'Вкладка',
+    'mnu.moveTabLeft': 'Переместить вкладку влево', 'mnu.moveTabRight': 'Переместить вкладку вправо',
+    'upd.title': 'Доступно обновление', 'upd.restart': 'Перезапустить сейчас', 'upd.later': 'Позже',
+    'upd.message': 'Загружена новая версия ({v}).',
+    'upd.detail': 'Перезапустите Bah, чтобы завершить обновление. Настройки и вход в аккаунты сохранятся.',
+    'tray.open': 'Открыть Bah', 'tray.quit': 'Выйти', 'tray.tooltip': 'Bah — слежение за страницами включено',
+    'defbrowser.appDescription': 'Браузер с ИИ и открытым кодом',
+    'ext.install.title': 'Установка расширения', 'ext.install.question': 'Установить «{name}»?', 'ext.install.can': 'Расширение сможет:',
+    'ext.install.hosts': '• Просматривать и изменять ваши данные на {hosts}', 'ext.install.allSites': '• Просматривать и изменять все ваши данные на всех сайтах',
+    'ext.install.unsupported': 'Это расширение использует функции, которых в Bah пока нет, и может работать не полностью ({list}).',
+    'ext.install.add': 'Установить расширение', 'ext.install.cancel': 'Отмена',
+    'ext.update.title': 'Расширению нужен больший доступ', 'ext.update.question': '«{name}» теперь запрашивает больше разрешений',
+    'ext.update.can': 'Кроме того, что вы уже разрешили, оно сможет:', 'ext.update.perms': '• Использовать: {list}',
+    'ext.update.allow': 'Разрешить', 'ext.update.keepOff': 'Оставить выключенным',
+    'ext.uninstall.title': 'Удаление расширения', 'ext.uninstall.question': 'Удалить «{name}»?',
+    'ext.uninstall.detail': 'Интернет-магазин Chrome запросил удаление этого расширения и его данных.', 'ext.uninstall.remove': 'Удалить',
+    'ext.perm.proxy': '• Управлять настройками прокси (весь трафик ваших вкладок может идти через его сервер)',
+    'ext.perm.privacy': '• Изменять настройки конфиденциальности', 'ext.perm.cookies': '• Просматривать и изменять файлы cookie',
+    'ext.perm.management': '• Управлять вашими расширениями', 'ext.perm.notifications': '• Показывать уведомления',
+    'ext.selfUninstall.detail': 'Расширение само запросило своё удаление. Его данные тоже будут удалены.',
+    'dl.program.message': 'Скачать эту программу?', 'dl.program.detail': '{file}\nОткуда: {site}\n\nПрограммы могут вносить изменения в компьютер. Скачивайте, только если доверяете сайту.', 'dl.program.yes': 'Скачать',
+    'dl.noProxy.title': 'Скачивание в обход прокси', 'dl.noProxy.message': 'Эта загрузка не пойдёт через VPN или прокси, которые используют ваши вкладки',
+    'dl.noProxy.detail': 'Загрузка видео (кнопка «Скачать») и торренты подключаются напрямую с вашего компьютера: сайт и другие участники увидят ваш настоящий IP-адрес. Загрузки по ссылкам во вкладках по-прежнему идут через прокси.',
+    'dl.noProxy.continue': 'Всё равно скачать', 'dl.noProxy.cancel': 'Отмена',
+    'dl.noProxy.refused': 'Не скачано: торренты не идут через VPN или прокси, которые используют ваши вкладки.',
+    'bm.pick.title': 'Импорт из {browser}', 'bm.pick.message': 'Из какого профиля {browser} импортировать закладки?',
+    'bm.pick.option': '{name} (закладок: {n})', 'bm.pick.optionOne': '{name} (1 закладка)', 'bm.pick.cancel': 'Отмена',
+    'bm.dlg.import': 'Импорт закладок из файла HTML', 'bm.dlg.export': 'Экспорт закладок',
+    'bm.dlg.filter': 'Файл закладок (HTML)', 'bm.dlg.all': 'Все файлы',
+    'bm.export.title': 'Закладки', 'bm.export.toolbar': 'Панель закладок',
+    // Senhas salvas (password-manager.ts): confirmação, importar/exportar.
+    'pw.auth.title': 'Сохранённые пароли', 'pw.auth.noUser': 'без имени пользователя',
+    'pw.auth.show': 'Показать сохранённый пароль?\n{site} — {user}', 'pw.auth.copy': 'Скопировать сохранённый пароль?\n{site} — {user}', 'pw.auth.edit': 'Изменить сохранённый пароль?\n{site} — {user}',
+    'pw.auth.detail': 'В течение минуты Bah не будет спрашивать снова, но только об этом пароле. Убедитесь, что никто не смотрит на ваш экран.',
+    'pw.auth.touchid.show': 'показать сохранённый пароль: {site}, {user}', 'pw.auth.touchid.copy': 'скопировать сохранённый пароль: {site}, {user}',
+    'pw.auth.touchid.edit': 'изменить сохранённый пароль: {site}, {user}', 'pw.auth.touchid.export': 'экспортировать все сохранённые пароли',
+    'pw.auth.ok': 'Продолжить', 'pw.cancel': 'Отмена',
+    'pw.export.title': 'Экспорт паролей', 'pw.export.message': 'Экспортировать все сохранённые пароли в файл?',
+    'pw.export.detail': 'В файле будут ВСЕ ваши сохранённые пароли открытым текстом, без защиты. Их сможет прочитать любой, к кому попадёт файл (и любая программа на этом компьютере). Сохраните его там, куда есть доступ только у вас, и удалите сразу, как он станет не нужен.',
+    'pw.export.go': 'Экспортировать', 'pw.export.dlg': 'Сохранить пароли в файл CSV', 'pw.export.file': 'Пароли Bah.csv', 'pw.csv.filter': 'Файл CSV',
+    'pw.import.dlg': 'Импорт паролей из файла CSV', 'pw.import.title': 'Импорт паролей',
+    'pw.import.done': 'Импортировано: {added}. Уже были сохранены: {dup}. Оставлен сохранённый (пароль отличается): {conflicts}. Пропущено (не сайт или неполные данные): {invalid}.',
+    'pw.import.deleteCsv': 'Теперь удалите файл CSV: пароли в нём записаны открытым текстом, и их прочитает любой, кто его откроет.',
+    'pw.import.trash': 'Переместить CSV в корзину', 'pw.import.keep': 'Оставить файл',
+    'pw.import.none': 'В этом файле нет паролей. Используйте CSV, экспортированный из Chrome, Edge или другого менеджера паролей (столбцы url, username и password).',
+    'pw.import.tooBig': 'Этот файл слишком большой для списка паролей (предел: 5 МБ).',
+    'mnu.clearData': 'Удалить данные браузера…',
+    'mnu.print': 'Печать…', 'pdf.dlg.title': 'Сохранить как PDF', 'pdf.dlg.filter': 'Документ PDF', 'pdf.fallbackName': 'страница',
+    'pdf.dlg.replace': '{name} уже существует. Заменить?', 'pdf.dlg.replaceYes': 'Заменить', 'pdf.dlg.replaceNo': 'Отмена',
   },
 };
 // O yt-dlp (botão Baixar do vídeo) e o torrent saem DIRETO do computador: não passam pelo proxy
@@ -1482,7 +1542,7 @@ function attachContextMenu(wc: Electron.WebContents): void {
       // No Windows o "&" do rótulo vira atalho sublinhado; "&&" mostra o "&" de verdade.
       const amp = (x: string) => (process.platform === 'win32' ? x.replace(/&/g, '&&') : x);
       template.push({
-        label: mt('ctx.searchFor', { engine: amp(engineName(searchEngine)), text: amp(selectionLabel(query)) }),
+        label: mt('ctx.searchFor', { engine: amp(engineName(searchEngine, mainLang())), text: amp(selectionLabel(query)) }),
         click: () => {
           const url = buildSearchUrl(searchEngine, query, { googleLocale: searchGoogleLocale });
           try { mainWindow?.webContents.send('open-new-tab', url, fromIncognito ? { incognito: true } : undefined); } catch {}

@@ -2,6 +2,8 @@
 // o que procurar. "Toca no botão", "toca o vídeo", "coloca no carrinho" e "abre a música" (o arquivo
 // que acabou de baixar) são outra coisa.
 
+import { isRussian, musicSaid, songAsked } from './russian.ts';
+
 const POLITE = String.raw`(?:(?:bah|ok|ei|oi|agora|ent[aã]o|tipo|[eé]|por favor|please|now|pode|poderia|voc[eê]|can you|could you|puedes|me|eu)[\s,]+)*`;
 const SONG = String.raw`(?:m[uú]sicas?|sons?|som|can[cç](?:[aã]o|[oõ]es)|canci[oó]n(?:es)?|songs?|music|tracks?|faixas?|temas?)`;
 const SOME = String.raw`(?:uma?s?|alguma|an?|some|una?|algun[ao])`;
@@ -27,6 +29,7 @@ const WHO = /(?<![\p{L}])(d[aeo]s?|del?|by|from)(?:\s+the)?\s+(?:cantora?|banda|
 
 /** O que procurar para tocar, ou null se o pedido é outro. */
 export function musicRequest(msg: string): string | null {
+  if (isRussian(msg)) { const song = songAsked(msg); if (song) return song; }   // "toca Кино": o pedido é nosso, só o nome é russo
   // "Muda a música, bota outra do Tupac", "pode mudar para outra música do Tupac": é pedir a outra.
   const text = String(msg || '').trim().replace(CHANGE_FIRST, '').replace(CHANGE_TO, 'toca ').replace(/[\s.!?]+$/, '').replace(/[\s,]+(?:por favor|please|a[ií]|pra mim|for me)$/i, '');
   const m = SAYS_SONG.exec(text) ?? BY_NAME.exec(text);
@@ -52,6 +55,7 @@ const ORDERS: Array<[MusicOrder, RegExp]> = [
 ];
 /** Com uma música tocando: "pausa", "continua", "próxima", "desliga a música". */
 export function musicOrder(msg: string): MusicOrder | null {
+  if (isRussian(msg)) return musicSaid(msg);
   if (/^\s*(?:troca|muda|pula|cambia)\s+(?:de\s+|a\s+|la\s+)?m[uú]sica\s*[.!]*$/iu.test(msg)) return 'next';
   return ORDERS.find(([, re]) => re.test(msg))?.[0] ?? null;
 }

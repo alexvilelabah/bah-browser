@@ -3,6 +3,7 @@ import type { ObservedState } from './page-executor';
 import { getLang, googleLocaleParams } from './i18n';
 import { aiMayRecord } from './incognito';
 import { wantsDownloadedFile } from '../shared/recent-files';
+import { isRussian, pointsHere, quickAsked, siteAsked, siteUrl, vagueAsked } from '../shared/russian.ts';
 import { asksToClick, pointsAtListed } from '../shared/voice-intent';
 
 export interface SiteShortcut {
@@ -117,7 +118,7 @@ export const SITE_SHORTCUTS: SiteShortcut[] = [
 /** Só o nome de um site conhecido ("YouTube", "o Gmail") → o endereço dele. */
 export function knownSiteUrl(name: string): string | null {
   const n = normalize(name).replace(/[.,;!?]+$/, '').trim();
-  return SITE_SHORTCUTS.find(s => s.names.some(x => normalize(x) === n))?.url ?? null;
+  return SITE_SHORTCUTS.find(s => s.names.some(x => normalize(x) === n))?.url ?? siteUrl(name);
 }
 
 const SITE_LABEL: Record<string, string> = { youtube: 'YouTube', x: 'X', github: 'GitHub', mercadolivre: 'Mercado Livre', gmail: 'Gmail' };
@@ -138,6 +139,7 @@ export const googleSearchUrl = (what: string): string => `https://www.google.com
 /** Pedido que é só abrir ou pesquisar num site conhecido → endereço pronto, sem IA.
  *  browse = falou sem estar dentro de um site: "pesquisa filmes grátis" também abre no Google. */
 export function directSite(command: string, lang: string, browse = false, before = ''): { url: string; say: 'open' | 'search' | 'images'; site: string; what: string } | null {
+  if (isRussian(command)) return siteAsked(command);
   const find = siteNamed;
   const order = siteOrder(command, name => !!find(name), before);
   if (!order) {
@@ -416,6 +418,7 @@ const VAGUE_FAMILIES: Array<{ kind: string; verb: RegExp; generic: RegExp }> = [
 export function vagueRequestKind(command: string): string | null {
   const raw = (command || '').trim();
   if (!raw || raw.length > 90) return null;             // frase longa sempre tem assunto
+  if (isRussian(raw)) return vagueAsked(raw);
   if (playlistNeedsTheme(raw)) return 'playlist';
   // "baixa ESSE vídeo" / "toca ISSO" se refere à tela aberta — tem assunto, não é vago.
   if (pointsAtOpenScreen(raw)) return null;
@@ -435,7 +438,7 @@ export function vagueRequestKind(command: string): string | null {
 }
 
 export function pointsAtOpenScreen(message: string): boolean {
-  return SCREEN_POINTER_RE.test(normalize(message || ''));
+  return isRussian(message) ? pointsHere(message) : SCREEN_POINTER_RE.test(normalize(message || ''));
 }
 
 const QUICK_STRIP = new Set(
@@ -533,6 +536,7 @@ export function detectQuickAction(command: string, opts?: { forceImage?: boolean
   // reconhecida pra ser removida, a FRASE INTEIRA vira a busca. Um usuário ucraniano
   // dizendo "você não entendeu, o manual em PDF já está aberto" virou uma busca no
   // Google pela própria reclamação dele.
+  if (isRussian(command)) return quickAsked(command, opts?.weakModel);
   if (isForeignScript(command)) return null;
   // "abre a música que você baixou" é o arquivo do computador (open_download), não uma busca no YouTube.
   if (wantsDownloadedFile(command)) return null;

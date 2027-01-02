@@ -816,10 +816,11 @@ window.__browserTools = window.__browserTools || {
   clickText(text, nth = 1) {
     const needle = String(text || '').toLowerCase().trim();
     if (!needle) return { success: false, error: 'Missing text' };
-    const NEG = ['não ', 'nao ', 'no ', 'un', 'dis', 'don\\'t ', 'do not ', 'desfazer ', 'remover ', 'cancelar '];
+    const NEG = ['não ', 'nao ', 'no ', 'un', 'dis', 'don\\'t ', 'do not ', 'desfazer ', 'remover ', 'cancelar ', 'не ', 'убрать ', 'отменить '];
     const NEG_SCORE = 900;
     const escapeRe = (s) => s.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
-    const wordRe = new RegExp('(^|\\\\W)' + escapeRe(needle) + '($|\\\\W)');
+    const edge = /[а-яё]/.test(needle) ? '[^а-яё]' : '\\\\W';   // \\W acha que letra russa não é letra
+    const wordRe = new RegExp('(^|' + edge + ')' + escapeRe(needle) + '($|' + edge + ')');
     const score = (label) => {
       const l = label.toLowerCase().trim();
       if (!l.includes(needle)) return 999;

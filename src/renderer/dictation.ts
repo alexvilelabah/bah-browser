@@ -40,7 +40,7 @@ function byWhisper(pcm: Float32Array): Promise<string> {
   // Microfone fraco ou Bluetooth grava baixo, e o Whisper inventa frases em áudio quieto: sobe o volume.
   const gain = 0.97 / peakOf(pcm);
   const audio = pcm.map(v => v * gain);
-  const language = ({ pt: 'portuguese', en: 'english', es: 'spanish' } as Record<string, string>)[getLang()];
+  const language = ({ pt: 'portuguese', en: 'english', es: 'spanish', ru: 'russian' } as const)[getLang()];
   return new Promise((ok, fail) => {
     const id = ++seq;
     waiting.set(id, { ok, fail });

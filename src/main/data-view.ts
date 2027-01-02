@@ -182,7 +182,7 @@ ${rowsHtml}
   });
 
   // ── Exportar: CSV / copiar / PDF ── tudo local, respeita filtro e ordenação ──
-  var slug = ${JSON.stringify(spec.title)}.toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'table';
+  var slug = ${JSON.stringify(spec.title)}.toLowerCase().normalize('NFD').replace(/([a-z])[\\u0300-\\u036f]+/g, '$1').normalize('NFC').replace(/[^\\p{L}\\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'table';
   var stamp = new Date().toLocaleDateString('sv'); // YYYY-MM-DD no fuso LOCAL
   var headerTexts = function(){
     return Array.prototype.map.call(document.querySelectorAll('thead th'), function(t){ return t.textContent.replace(/[▲▼]/g, '').trim(); });

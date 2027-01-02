@@ -7,6 +7,8 @@ import { getLang } from './i18n';
 import { TabSoundWatch, type TabSoundState } from './tab-sound-watch';
 import { EchoGate, toDb } from '../shared/echo-gate';
 import { inOurLetters } from '../shared/heard-name';
+/** Com a interface em russo, cirílico é o que a pessoa falou mesmo. */
+const heardAs = (text: unknown): string => (getLang() === 'ru' ? String(text || '') : inOurLetters(String(text || '')));
 import { ackPhrase, ackPhrases, detectSpokenLang, firstNameFrom, isEchoOf, isNoiseUtterance, isForeign, isUnfinished, joinSpoken, wantsOtherLang, GOT_IT, ON_SCREEN, nextWait, spokenDone, toSpokenSentences, type SpokenLang } from '../shared/spoken-text';
 
 /** off · loading · listening (à espera) · hearing (você está falando) · speaking · tab-sound (uma aba toca som). */
@@ -149,7 +151,7 @@ export class VoiceChat {
       const t0 = Date.now(), r = await api().voiceWrite(join(this.ear)).catch(() => null);
       seen = n;
       pause = Math.max(250, Math.min(1000, Date.now() - t0));
-      const text = r?.ok ? inOurLetters(String(r.text || '')).trim() : '';
+      const text = r?.ok ? heardAs(r.text).trim() : '';
       if (text && going() && !isNoiseUtterance(text)) this.mine(joinSpoken(this.half.replace(/[.?!…]+$/, ''), text), true);
     }
   }
@@ -262,7 +264,7 @@ export class VoiceChat {
       this.verdictBy = 0;
       if (this.half) this.hold('');   // chegou mais um pedaço: a espera recomeça enquanto ele é conferido
       this.rest();
-      const text = inOurLetters(String(e.text || '')).trim();
+      const text = heardAs(e.text).trim();
       const began = Date.now() - (Number(e.lasted) || 0) - 700;   // 700 = o silêncio que fecha a frase
       // Eco só no rabo da fala. Depois disso, repetir as palavras dele é RESPOSTA ("o peso ou a história?" "a história").
       if (isNoiseUtterance(text)) { if (this.half) { this.halfParts++; this.hold(''); } else this.mine(''); return; }   // "hum…" no meio da frase: ainda está pensando
@@ -271,7 +273,7 @@ export class VoiceChat {
       if (this.mood as VoiceMood === 'off') return;
       // As duas metades ouvidas juntas valem mais que a soma, desde que sejam exatamente os pedaços aceitos aqui
       // (um pedaço da música descartado acima não pode voltar de carona).
-      const whole = this.half && e.joined && e.parts === this.halfParts + 1 ? inOurLetters(String(e.joined)).trim() : '';
+      const whole = this.half && e.joined && e.parts === this.halfParts + 1 ? heardAs(e.joined).trim() : '';
       if (whole) this.half = '';
       this.halfParts = this.half || whole ? this.halfParts + 1 : 1;
       const said = whole || text;

@@ -2,6 +2,8 @@
 // Procura no que a pessoa JÁ abriu (o histórico, que só existe neste computador), sem gastar IA.
 // Aqui fica o que é puro: entender o pedido, dar nota às páginas e dizer se dá para confiar.
 
+import { isKind, isLinking, isRussian, numberAsked, otherAsked, sameRussian, seenAsked } from './russian.ts';
+
 /** ask = o que a pessoa tinha pedido à IA quando chegou nesta página ("localiza o filme X"): o título nem sempre diz. */
 export interface Visit { url: string; title: string; ts: number; ask?: string }
 /** what = o assunto como a pessoa falou, para procurar na internet se não estiver no histórico.
@@ -57,14 +59,27 @@ const STOP = new Set(('a o os as um uma uns umas de do da dos das em no na nos n
 
 /** As palavras que dizem DO QUE se trata, sem acento e sem as de ligação. */
 export function keywords(text: string): string[] {
-  return [...new Set(plain(text).split(/[^a-z0-9]+/).filter(w => w && !STOP.has(w) && (w.length > 1 || /\d/.test(w))))];
+  return [...new Set(plain(text).split(/[^a-z0-9а-я]+/).filter(w => w && !STOP.has(w) && !isLinking(w) && (w.length > 1 || /\d/.test(w))))];
 }
 
 const DAY = 86_400_000;
 
+function seenInRussian(said: string, now: number): VisitedRequest | null {
+  const r = seenAsked(said);
+  if (!r) return null;
+  const all = keywords(r.subject), words = all.filter(w => !isKind(w)), kinds = all.filter(w => isKind(w) && !/^(?:сайт|страни|магазин|ссылк)/.test(w));
+  if (r.soft && !words.length) return null;
+  const today = new Date(now).setHours(0, 0, 0, 0);
+  const span = !r.day ? {} : r.day === 1 ? { from: today - 2 * DAY, to: today - DAY + DAY / 6 } : r.day === 2 ? { from: today - DAY * (now - today < DAY / 5 ? 1.5 : 1), to: Math.max(today, Math.min(today + DAY / 6, now - DAY / 12)) }
+    : r.day === 3 ? { from: today, to: now } : r.day === 4 ? { from: now - 14 * DAY, to: now - DAY / 24 } : { from: now - 62 * DAY, to: now - 7 * DAY };
+  const what = r.subject.replace(/^(?:(?:про|о|об|обо|с|со|на|в|из)\s+)+/iu, '');
+  return { what, words, kinds, ...(r.page ? { page: true } : {}), ...(r.soft ? { soft: true } : {}), ...span };
+}
+
 /** O pedido é de achar algo que a pessoa já abriu? null = é outra coisa. */
 export function visitedRequest(msg: string, now = Date.now()): VisitedRequest | null {
   const said = String(msg || '').normalize('NFC').replace(/[¿¡]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (isRussian(said)) return seenInRussian(said, now);
   const text = plain(said);
   if (text.length < 8 || text.length > 240 || (ELSEWHERE.test(text.replace(HISTORY, ' ')) && !LOST.test(text)) || TASK.test(text)) return null;
   // "Qual placa de vídeo eu tava vendo?", "which card was I looking at?"
@@ -113,6 +128,7 @@ export function visitedRequest(msg: string, now = Date.now()): VisitedRequest | 
 
 /** "Não é esse aí", "o outro", "errado": a próxima da lista. Só vale logo depois de abrir uma página do histórico. */
 export function wantsOther(msg: string): boolean {
+  if (isRussian(msg)) return otherAsked(msg);
   const text = plain(msg).replace(/[.,!?]/g, ' ').replace(/\s+/g, ' ').trim();
   if (text.split(' ').length > 8 || /(?<![a-z])(?:mesmo|certo|isso ai|compra|baixa|procura|pesquisa|right one|exactly)(?![a-z])/.test(text)) return false;
   return /^(?:(?:bah|opa|ah|oh|hmm?|ih)\s+)?(?:nao|no|not|nope)\s+(?:(?:nao|no)\s+)?(?:(?:e|era|foi|it'?s not|it'?s|is not|isn'?t|es|fue)\s+)?(?:(?:o|a|the)\s+)?(?:ess[ea]|est[ea]|isso|aquel[ea]|outr[oa]|this|that|other|es[ea]|otr[oa])(?![a-z])/.test(text)
@@ -123,6 +139,7 @@ export function wantsOther(msg: string): boolean {
 const ORDER = [/^(?:primeir[oa]|first|primer[oa]?|um|uma|one|uno|1)$/, /^(?:segund[oa]|second|dois|duas|two|dos|2)$/, /^(?:terceir[oa]|third|tercer[oa]?|tres|three|3)$/, /^(?:quart[oa]|fourth|cuart[oa]|quatro|four|cuatro|4)$/, /^(?:quint[oa]|fifth|cinco|five|5)$/];
 /** Resposta à lista na tela: "a segunda", "é o 2", "o da Wikipédia". -1 = não está escolhendo. */
 export function chosenFrom(msg: string, list: readonly Visit[]): number {
+  if (isRussian(msg)) { const at = numberAsked(msg); return at < list.length ? at : -1; }
   const text = plain(msg).replace(/[.,!?]/g, ' ').replace(/\s+/g, ' ').trim()
     .replace(/^(?:(?:acho que|i think|creo que|e|foi|era|eh|abre|open|quero|sim|yes|si|it was|it's|fue|esse|essa|numero|number)\s+)+/, '');
   const m = /^(?:(?:o|a|the|el|la)\s+)?(?:(?:numero|number|opcao|option)\s+)?(\S+)(?:\s+(?:one|opcao|pagina|site|link|da lista))?$/.exec(text);
@@ -140,7 +157,7 @@ function near(a: string, b: string): boolean {
   let j = 0; while (j < Math.min(a.length, b.length) - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
   return Math.max(a.length, b.length) - i - j <= 1;
 }
-const same = (w: string, x: string): boolean => w === x || (w.length > 4 && x.length > 4 && (x.startsWith(w) || w.startsWith(x))) || (w.length > 5 && near(w, x));
+const same = (w: string, x: string): boolean => w === x || (w.length > 4 && x.length > 4 && (x.startsWith(w) || w.startsWith(x))) || (w.length > 5 && near(w, x)) || sameRussian(w, x);
 
 export const siteOf = (url: string): string => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
 /** Página de resultados de busca: fala do assunto, mas não é o lugar onde a pessoa viu. */
@@ -167,7 +184,7 @@ export function findVisited(visits: readonly Visit[], req: VisitedRequest): { hi
   // Palavra rara vale mais: "futuro" diz mais que "online".
   const worth = req.words.map(w => Math.log(1 + (pool.length + 1) / (1 + seen.filter(s => has(s, w)).length)));
   const total = worth.reduce((a, b) => a + b, 0);
-  const kindOk = (s: typeof seen[number]) => req.kinds.some(k => s.title.some(x => same(k, x)) || s.ask.some(x => same(k, x)) || (/^(?:film|video|movie|serie|episod|desenho|show|pelicula)/.test(k) && VIDEO.test(s.v.url)));
+  const kindOk = (s: typeof seen[number]) => req.kinds.some(k => s.title.some(x => same(k, x)) || s.ask.some(x => same(k, x)) || (/^(?:film|video|movie|serie|episod|desenho|show|pelicula|фильм|видео|ролик|сериал|мульт)/.test(k) && VIDEO.test(s.v.url)));
   const scored = seen.map(s => {
     const got = total ? req.words.reduce((sum, w, i) => sum + worth[i] * has(s, w), 0) / total : (req.kinds.length ? (kindOk(s) ? 1 : 0) : req.from !== undefined ? 1 : 0);
     return { v: s.v, got: got * (s.search ? 0.5 : 1), rank: got * (s.search ? 0.5 : 1) + (kindOk(s) ? 0.08 : 0) - (req.page && VIDEO.test(s.v.url) ? 0.08 : 0) + (req.from !== undefined && onDay.has(s.v) ? 0.13 : 0) };

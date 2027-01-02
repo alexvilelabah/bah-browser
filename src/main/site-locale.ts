@@ -12,23 +12,25 @@ import { app } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 
-export const UI_LANG: 'en' | 'pt' | 'es' = (() => {
+export const UI_LANG: 'en' | 'pt' | 'es' | 'ru' = (() => {
   try {
     const f = path.join(app.getPath('userData'), 'ui-lang.flag');
-    if (fs.existsSync(f)) { const v = fs.readFileSync(f, 'utf8').trim(); if (v === 'pt' || v === 'es') return v; }
+    if (fs.existsSync(f)) { const v = fs.readFileSync(f, 'utf8').trim(); if (v === 'pt' || v === 'es' || v === 'ru') return v; }
   } catch {}
   return 'en';
 })();
 
 // Chromium locale (boot switch --lang).
-export const LANG_SWITCH = UI_LANG === 'pt' ? 'pt-BR' : UI_LANG === 'es' ? 'es' : 'en';
+export const LANG_SWITCH = UI_LANG === 'pt' ? 'pt-BR' : UI_LANG;
 
 // navigator.languages injected into pages (Reddit and others read THIS to translate).
 export const NAV_LANGUAGES = UI_LANG === 'pt' ? ['pt-BR', 'pt', 'en-US', 'en']
   : UI_LANG === 'es' ? ['es-ES', 'es', 'en-US', 'en']
+  : UI_LANG === 'ru' ? ['ru-RU', 'ru', 'en-US', 'en']
   : ['en-US', 'en'];
 
 // Accept-Language HTTP header sent on every request (kept in sync with navigator).
 export const ACCEPT_LANGUAGE = UI_LANG === 'pt' ? 'pt-BR,pt;q=0.9,en;q=0.8'
   : UI_LANG === 'es' ? 'es-ES,es;q=0.9,en;q=0.8'
+  : UI_LANG === 'ru' ? 'ru-RU,ru;q=0.9,en;q=0.8'
   : 'en-US,en;q=0.9';

@@ -24,14 +24,14 @@ export interface FillTargets { role: 'username' | 'password'; usernameIdx: numbe
 export interface ClickInfo { tag: string; type?: string; text?: string; inForm?: boolean }
 
 const TEXT_TYPES = ['', 'text', 'email', 'tel', 'number'];
-// Nome/id/placeholder/rótulo que indicam "campo de usuário" (pt/en/es).
-const USER_HINT = /user|login|e-?mail|mail|cpf|cnpj|conta|account|usu[aá]rio|identifi|logon|nome de usu|phone|telefone|celular|matr[ií]cula|cuenta|correo/i;
+// Nome/id/placeholder/rótulo que indicam "campo de usuário" (pt/en/es/ru).
+const USER_HINT = /user|login|e-?mail|mail|cpf|cnpj|conta|account|usu[aá]rio|identifi|logon|nome de usu|phone|telefone|celular|matr[ií]cula|cuenta|correo|логин|почт|телефон|пользовател/i;
 // Nunca é usuário: busca, captcha, código de verificação, cupom, CEP…
-const NOT_USER = /search|busca|pesquis|captcha|otp|token|c[oó]digo|code|cupom|coupon|promo|\bzip\b|\bcep\b/i;
+const NOT_USER = /search|busca|pesquis|captcha|otp|token|c[oó]digo|code|cupom|coupon|promo|\bzip\b|\bcep\b|поиск|капч|(?<![а-я])код|купон|индекс/i;
 // Texto de botão que envia login/cadastro (sem acento, minúsculo: ver plain()).
-const SUBMIT_WORDS = /\b(entrar|login|log in|logon|logar|sign in|signin|sign on|acessar|acceder|conectar|continuar|continue|next|proximo|proxima|seguinte|avancar|submit|enviar|confirmar|iniciar sessao|iniciar sesion|ingresar|siguiente|cadastrar|criar conta|sign up|signup|create account|registrar|register|salvar|save|alterar|change|update|ok|go)\b/;
+const SUBMIT_WORDS = /\b(entrar|login|log in|logon|logar|sign in|signin|sign on|acessar|acceder|conectar|continuar|continue|next|proximo|proxima|seguinte|avancar|submit|enviar|confirmar|iniciar sessao|iniciar sesion|ingresar|siguiente|cadastrar|criar conta|sign up|signup|create account|registrar|register|salvar|save|alterar|change|update|ok|go)\b|(?<![а-я])(?:воити|вход|далее|продолжить|подтвердить|отправить|зарегистрироваться|регистрация|создать аккаунт|сохранить|изменить|обновить)(?![а-я])/;   // \b não vale em cirílico, e o plain() tira o sinal do й
 // …mas não "Esqueci a senha", "Mostrar senha", "Ajuda" (o olhinho do site é um botão também).
-const NOT_SUBMIT = /esquec|forgot|olvid|recuperar|reset|ajuda|help|ayuda|mostrar|show|exibir|ocultar|hide|ver senha|ver contrasena/;
+const NOT_SUBMIT = /esquec|forgot|olvid|recuperar|reset|ajuda|help|ayuda|mostrar|show|exibir|ocultar|hide|ver senha|ver contrasena|забыл|восстанов|сбросить|помощь|показать|скрыть/;
 
 const plain = (s: string | undefined): string =>
   String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();

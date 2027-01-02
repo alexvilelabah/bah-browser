@@ -1,5 +1,7 @@
 // "O que você sabe fazer?": sem isto a resposta sai com palavras técnicas e esquece coisas (e-mail, jogos), e no
 // modo resposta, onde a IA não clica em nada, ela acha que não pode fazer quase nada.
+import { asksAboutBah } from './russian.ts';
+
 const WHAT = String.raw`(?:o\s+)?(?:que|qu[eé]|what(?:\s+(?:kind|sort)s?\s+of\s+things|\s+all)?)`;
 const ASKS = [
   new RegExp(String.raw`(?<![\p{L}])${WHAT}\s+(?:(?:mais|else|m[aá]s)\s+)?(?:[eé]\s+que\s+)?(?:voc[eê]s?|vc|tu|te|you|usted)\s+(?:(?:consegue|sabe|pode|puedes?|sabes|can|able\s+to|are\s+able\s+to)\s+)*(?:faz(?:er)?|fazes|do|hace[rs]?)(?:\s+(?:for\s+me|por\s+mim|pra\s+mim|por\s+m[ií]|aqui|here))?\s*[?.!]*$`, 'iu'),
@@ -7,7 +9,7 @@ const ASKS = [
   /(?<![\p{L}])qu[eé]\s+(?:puedes|sabes)\s+hacer(?:\s+por\s+m[ií])?\s*[?.!]*$/iu,
   /(?<![\p{L}])(?:quais|what|which|cu[aá]les)\s+(?:s[aã]o\s+|are\s+|son\s+)?(?:as\s+|os\s+|tus\s+)?(?:suas?|seus?|teus?|tuas?|your|tus)?\s*(?:fun[cç][oõ]es|habilidades|abilities|features|capabilities|funciones)\s*[?.!]*$/iu,
 ];
-export const asksWhatItDoes = (msg: string): boolean => String(msg || '').length < 120 && ASKS.some(re => re.test(String(msg).trim()));
+export const asksWhatItDoes = (msg: string): boolean => String(msg || '').length < 120 && (asksAboutBah(msg) || ASKS.some(re => re.test(String(msg).trim())));
 
 /** Só o que o Bah faz de verdade. Vai junto da pergunta, nunca em outra conversa. */
 export const ABOUT_BAH = `ABOUT YOU (true facts, even where you were told that you cannot act in this answer):

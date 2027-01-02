@@ -29,6 +29,7 @@ test('cada pronto monta a busca no próprio site', () => {
     ecosia: 'https://www.ecosia.org/search?q=a%20b',
     brave: 'https://search.brave.com/search?q=a%20b',
     yahoo: 'https://search.yahoo.com/search?p=a%20b',
+    yandex: 'https://yandex.com/search/?text=a%20b',
   };
   for (const [id, url] of Object.entries(want)) assert.equal(buildSearchUrl({ id } as any, 'a b'), url);
   // todos https, todos com %s uma vez só, nomes únicos
@@ -38,6 +39,19 @@ test('cada pronto monta a busca no próprio site', () => {
     if (e.suggest) { assert.match(e.suggest, /^https:\/\//); assert.equal(e.suggest.split('%s').length, 2, e.id); }
   }
   assert.equal(new Set(SEARCH_ENGINES.map(e => e.name)).size, SEARCH_ENGINES.length);
+});
+
+test('Yandex: site russo com a interface em russo, internacional nas outras', () => {
+  const ru = { googleLocale: 'hl=ru' };
+  assert.equal(buildSearchUrl({ id: 'yandex' }, 'борщ', ru), `https://yandex.ru/search/?text=${encodeURIComponent('борщ')}`);
+  assert.equal(buildSuggestUrl({ id: 'yandex' }, 'a b', 'ru'), 'https://suggest.yandex.ru/suggest-ff.cgi?uil=ru&part=a%20b');
+  assert.equal(buildSuggestUrl({ id: 'yandex' }, 'a b', 'pt-BR'), 'https://suggest.yandex.com/suggest-ff.cgi?uil=pt-BR&part=a%20b');
+  assert.equal(engineHome({ id: 'yandex' }, 'ru'), 'https://ya.ru/');
+  assert.deepEqual([engineName({ id: 'yandex' }, 'ru'), engineName({ id: 'yandex' }), engineName({ id: 'bing' }, 'ru')], ['Яндекс', 'Yandex', 'Bing']);
+  assert.equal(engineHome({ id: 'yandex' }, 'en'), 'https://yandex.com/');
+  assert.equal(engineHome({ id: 'google' }, 'ru'), 'https://www.google.com/webhp?hl=ru&pws=0');   // o padrão continua o Google
+  for (const u of ['https://ya.ru/', 'https://ya.ru/?nr=1&redirect_ts=1', 'https://yandex.com/']) assert.ok(isEngineHome(u), u);
+  for (const u of ['https://yandex.ru/search/?text=x', 'https://ya.ru/?text=x', 'https://yandex.ru/maps/', 'https://market.yandex.ru/']) assert.ok(!isEngineHome(u), u);
 });
 
 test('codificação: espaço, + & # = ? / %, acento e emoji', () => {

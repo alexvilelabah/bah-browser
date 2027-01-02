@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { t } from '../i18n';
+import { getLang, t } from '../i18n';
 import SiteIcon from './SiteIcon';
-import { SEARCH_ENGINES, engineIconUrl, validateCustomTemplate, type CustomTemplateError } from '../../shared/search-engines';
+import { SEARCH_ENGINES, engineIconUrl, engineName, validateCustomTemplate, type CustomTemplateError } from '../../shared/search-engines';
 import { getSearchEngine, setSearchEngine, searchEngineName, onSearchEngineChange } from '../search-engine';
 
 // ⋮ → "Mecanismo de pesquisa ▸": abre a lista logo abaixo (como "Importar e exportar
@@ -43,7 +43,7 @@ export default function SearchEngineMenu() {
               <button key={e.id} className="menu-item" role="radio" aria-checked={on}
                 onClick={() => { setCustomOpen(false); setSearchEngine({ id: e.id, custom: cur.custom }); }}>
                 <span className="menu-ic"><SiteIcon url={engineIconUrl({ id: e.id })} title={e.name} /></span>
-                <span className="menu-label">{e.name}</span>
+                <span className="menu-label">{engineName({ id: e.id }, getLang())}</span>
                 {on && <span className="menu-check" aria-hidden="true">✓</span>}
               </button>
             );

@@ -6,8 +6,8 @@
 // As buscas internas do agente (Pesquisa Rápida, notícias, compras…) continuam no Google: os
 // extratores de lá leem a página de resultados do Google.
 
-export type SearchLang = 'en' | 'pt' | 'es';
-export type PresetEngineId = 'google' | 'bing' | 'duckduckgo' | 'ecosia' | 'brave' | 'yahoo';
+export type SearchLang = 'en' | 'pt' | 'es' | 'ru';
+export type PresetEngineId = 'google' | 'bing' | 'duckduckgo' | 'ecosia' | 'brave' | 'yahoo' | 'yandex';
 export type SearchEngineId = PresetEngineId | 'custom';
 
 /** O que fica salvo. `custom` só é lido quando id === 'custom'. */
@@ -19,7 +19,9 @@ export interface SearchEngineSetting {
 export interface SearchEnginePreset {
   id: PresetEngineId;
   name: string;
-  /** %s = a busca já codificada. {google:locale} = hl/gl do idioma da interface (só Google). */
+  /** Como se chama na Rússia, quando muda. */
+  nameRu?: string;
+  /** %s = a busca já codificada. {google:locale} = hl/gl do idioma da interface (só Google); {yandex:tld} = ru ou com. */
   search: string;
   /** Sugestões no formato OpenSearch ([busca, [sugestões…]]). {hl} = idioma. */
   suggest?: string;
@@ -40,6 +42,7 @@ export const SEARCH_ENGINES: readonly SearchEnginePreset[] = [
       pt: 'https://www.google.com.br/webhp?hl=pt-BR&gl=BR&pws=0&gws_rd=cr',
       es: 'https://www.google.com/webhp?hl=es&pws=0',
       en: 'https://www.google.com/webhp?hl=en&pws=0',
+      ru: 'https://www.google.com/webhp?hl=ru&pws=0',
     },
   },
   {
@@ -71,6 +74,13 @@ export const SEARCH_ENGINES: readonly SearchEnginePreset[] = [
     search: 'https://search.yahoo.com/search?p=%s',
     suggest: 'https://search.yahoo.com/sugg/chrome?output=fxjson&appid=crmas&command=%s',
     home: 'https://search.yahoo.com/',
+  },
+  {
+    // Com a interface em russo, o site russo (ya.ru é a inicial dele); nas outras línguas, o internacional.
+    id: 'yandex', name: 'Yandex', nameRu: 'Яндекс',
+    search: 'https://yandex.{yandex:tld}/search/?text=%s',
+    suggest: 'https://suggest.yandex.{yandex:tld}/suggest-ff.cgi?uil={hl}&part=%s',
+    home: { en: 'https://yandex.com/', pt: 'https://yandex.com/', es: 'https://yandex.com/', ru: 'https://ya.ru/' },
   },
 ];
 
@@ -138,10 +148,12 @@ function templateOf(setting: SearchEngineSetting): string {
   return (presetById(s.id) || SEARCH_ENGINES[0]).search;
 }
 
+const inLocale = (template: string, googleLocale: string): string => template
+  .split('{google:locale}').join(googleLocale).split('{yandex:tld}').join(/\bhl=ru\b/.test(googleLocale) ? 'ru' : 'com');
+
 /** Endereço da busca no mecanismo escolhido. googleLocale = "hl=pt-BR&gl=BR" etc. */
 export function buildSearchUrl(setting: SearchEngineSetting, query: string, opts: { googleLocale?: string } = {}): string {
-  const tpl = templateOf(setting).split('{google:locale}').join(opts.googleLocale || 'hl=en');
-  return putQuery(tpl, encodeQuery(query));
+  return putQuery(inLocale(templateOf(setting), opts.googleLocale || 'hl=en'), encodeQuery(query));
 }
 
 /** Endereço das sugestões, ou null (Personalizado não busca sugestões: não sabemos o formato). */
@@ -149,7 +161,7 @@ export function buildSuggestUrl(setting: SearchEngineSetting, query: string, hl 
   const s = normalizeSearchSetting(setting);
   const p = s.id === 'custom' ? undefined : presetById(s.id);
   if (!p || !p.suggest) return null;
-  return putQuery(p.suggest.split('{hl}').join(encodeURIComponent(hl)), encodeQuery(query));
+  return putQuery(inLocale(p.suggest, `hl=${hl}`).split('{hl}').join(encodeURIComponent(hl)), encodeQuery(query));
 }
 
 /** Resposta OpenSearch → lista de sugestões (texto), no máximo `max`. Formato estranho → []. */
@@ -177,19 +189,20 @@ export function engineIconUrl(setting: SearchEngineSetting): string {
 }
 
 /** Nome pra mostrar ("Google", "Bing"…). Personalizado = o domínio (sem www). */
-export function engineName(setting: SearchEngineSetting): string {
+export function engineName(setting: SearchEngineSetting, lang: SearchLang = 'en'): string {
   const s = normalizeSearchSetting(setting);
   if (s.id === 'custom' && s.custom) {
     try { return new URL(s.custom.replace('%s', '')).hostname.replace(/^www\./i, ''); } catch {}
   }
-  return (presetById(s.id) || SEARCH_ENGINES[0]).name;
+  const p = presetById(s.id) || SEARCH_ENGINES[0];
+  return (lang === 'ru' && p.nameRu) || p.name;
 }
 
 // Nome do parâmetro que carrega a busca (q, p…), pra não confundir a página de resultados
 // do DuckDuckGo (duckduckgo.com/?q=…) com a página inicial dele (duckduckgo.com/).
 function queryParamOf(template: string): string | null {
   try {
-    const u = new URL(putQuery(template.split('{google:locale}').join('hl=en'), '__bah_q__'));
+    const u = new URL(putQuery(inLocale(template, 'hl=en'), '__bah_q__'));
     for (const [k, v] of u.searchParams) if (v === '__bah_q__') return k;
   } catch {}
   return null;
@@ -214,7 +227,7 @@ export function isEngineHome(url: string | undefined): boolean {
   const host = u.hostname.toLowerCase().replace(/^www\./, '');
   const cands = SEARCH_ENGINES
     .filter(p => p.id !== 'google')
-    .map(p => ({ home: presetHome(p, 'en'), search: p.search }));
+    .flatMap(p => (typeof p.home === 'string' ? [p.home] : Object.values(p.home)).map(home => ({ home, search: p.search })));
   for (const c of cands) {
     let h: string;
     try { h = new URL(c.home).hostname.toLowerCase().replace(/^www\./, ''); } catch { continue; }

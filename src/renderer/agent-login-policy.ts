@@ -1,5 +1,7 @@
 import type { BrowserAction, ObservedState } from './page-executor';
 
+import { withRussian } from '../shared/russian.ts';
+
 export type ManualHelpKind = 'login' | 'captcha' | 'paywall' | 'blocked' | 'stuck' | 'local_unavailable';
 
 export interface ManualHelpRequest {
@@ -8,18 +10,18 @@ export interface ManualHelpRequest {
   instruction: string;
 }
 
-const LOGIN_BLOCK_PATTERNS = /\b(fa[cç]a\s*login\s*para\s*continuar|log\s*in\s*to\s*continue|sign\s*in\s*required|login\s*required|please\s*sign\s*in|entre\s*para\s*ver|you\s*must\s*be\s*logged\s*in|crie?\s*uma?\s*conta\s*para|entrar\s*para\s*continuar|acesse\s*sua\s*conta)\b/i;
-const LOGIN_UI_PATTERNS = /\b(entrar|fazer\s*login|login|sign\s*in|continue\s*with|continuar\s*com|criar\s*conta|sign\s*up)\b/i;
+const LOGIN_BLOCK_PATTERNS = withRussian(/\b(fa[cç]a\s*login\s*para\s*continuar|log\s*in\s*to\s*continue|sign\s*in\s*required|login\s*required|please\s*sign\s*in|entre\s*para\s*ver|you\s*must\s*be\s*logged\s*in|crie?\s*uma?\s*conta\s*para|entrar\s*para\s*continuar|acesse\s*sua\s*conta)\b/i, 'войдите,? чтобы [а-я]+|чтобы [а-я]+,? войдите|необходимо (?:воити|войти|авторизоваться)|требуется (?:вход|авторизация)|авторизуитесь|авторизуйтесь|войдите в (?:аккаунт|систему|профиль)|воидите[а-я ,]*');
+const LOGIN_UI_PATTERNS = withRussian(/\b(entrar|fazer\s*login|login|sign\s*in|continue\s*with|continuar\s*com|criar\s*conta|sign\s*up)\b/i, 'войти|воити|вход|авторизоваться|зарегистрироваться|создать аккаунт');
 const LOGIN_FORM_PATTERNS = /\b(senha|password|e-?mail|email|telefone|phone|cpf|usuario|usu[aá]rio).{0,40}\b(entrar|continuar|login|sign\s*in)\b|\b(entrar|continuar|login|sign\s*in).{0,40}\b(senha|password|e-?mail|email|telefone|phone|cpf|usuario|usu[aá]rio)\b/i;
-const LOGGED_IN_HINT_PATTERNS = /\b(minha\s*conta|sua\s*conta|meu\s*perfil|minhas\s*compras|meus\s*pedidos|ol[aá][, ]|bem[- ]?vindo|bem[- ]?vinda|sair|logout|log\s*out)\b/i;
-const CAPTCHA_PATTERNS = /\b(captcha|recaptcha|hcaptcha|n[aã]o\s*sou\s*um?\s*rob[oô]|i'?m?\s*not\s*a\s*robot|verify\s*you\s*are\s*human|prove\s*you'?re\s*human|verifi(ca[cç][aã]o|que).*human|cloudflare|checking\s*your\s*browser|security\s*check|seleciona(r)?\s*(todos\s*)?os\s*quadrados|selecione\s*(todas\s*)?as\s*imagens|quadrados\s*que\s*cont[eê]m|bots?\s*tamb[eé]m\s*usam|complet[ae]\s*o\s*(seguinte\s*)?desafio|confirm(e|ar)\s*que\s*este\s*pedido)\b/i;
-const PAYWALL_PATTERNS = /\b(paywall|subscribe|assinante|assine|subscription|premium|conte[uú]do\s*exclusivo)\b/i;
+const LOGGED_IN_HINT_PATTERNS = withRussian(/\b(minha\s*conta|sua\s*conta|meu\s*perfil|minhas\s*compras|meus\s*pedidos|ol[aá][, ]|bem[- ]?vindo|bem[- ]?vinda|sair|logout|log\s*out)\b/i, 'мо[йи] (?:аккаунт|профиль)|мои (?:заказы|покупки)|выити|выйти|добро пожаловать');
+const CAPTCHA_PATTERNS = withRussian(/\b(captcha|recaptcha|hcaptcha|n[aã]o\s*sou\s*um?\s*rob[oô]|i'?m?\s*not\s*a\s*robot|verify\s*you\s*are\s*human|prove\s*you'?re\s*human|verifi(ca[cç][aã]o|que).*human|cloudflare|checking\s*your\s*browser|security\s*check|seleciona(r)?\s*(todos\s*)?os\s*quadrados|selecione\s*(todas\s*)?as\s*imagens|quadrados\s*que\s*cont[eê]m|bots?\s*tamb[eé]m\s*usam|complet[ae]\s*o\s*(seguinte\s*)?desafio|confirm(e|ar)\s*que\s*este\s*pedido)\b/i, 'капч[а-я]+|(?:я|вы) не робот|а не робот|подтвердите,? что вы (?:человек|не робот)|запросы отправляли вы|проверка безопасности|проверяем (?:ваш )?браузер|выберите все (?:изображения|картинки)');
+const PAYWALL_PATTERNS = withRussian(/\b(paywall|subscribe|assinante|assine|subscription|premium|conte[uú]do\s*exclusivo)\b/i, 'подпишитесь|оформите подписку|только для подписчиков|эксклюзивн[а-я]+ (?:контент|материал)');
 
 // Nota: possessivos soltos ("meu/minha") NAO entram — "meus downloads" virava falso
 // positivo de tarefa privada. Os substantivos de conta cobrem os casos reais.
 // "salvo/salvos" saiu — pegava "arquivo salvo" (download) como tarefa de conta.
-const PRIVATE_TASK_PATTERNS = /\b(minha\s+conta|sua\s+conta|perfil|pedido|pedidos|carrinho|favorito|favoritos|historico|hist[oó]rico|mensagem|mensagens|notifica[cç][oõ]es|endere[cç]o|endere[cç]os|pagamento|cart[aã]o|assinatura|inbox|gmail)\b/i;
-const PUBLIC_TASK_PATTERNS = /\b(pesquis|buscar|busque|procure|pre[cç]o|comparar|compare|abrir|ver|ler|resum|produto|noticia|not[ií]cia|wikipedia|github|youtube|mercado\s*livre|amazon)\b/i;
+const PRIVATE_TASK_PATTERNS = withRussian(/\b(minha\s+conta|sua\s+conta|perfil|pedido|pedidos|carrinho|favorito|favoritos|historico|hist[oó]rico|mensagem|mensagens|notifica[cç][oõ]es|endere[cç]o|endere[cç]os|pagamento|cart[aã]o|assinatura|inbox|gmail)\b/i, 'аккаунт[а-я]*|профил[а-я]+|заказ[аыу]?|заказов|корзин[а-я]+|избранн[а-я]+|сообщени[а-я]+|уведомлени[а-я]+|адреса?|оплат[а-я]+|подписк[а-я]+|почт[а-я]+|письм[а-я]+');
+const PUBLIC_TASK_PATTERNS = withRussian(/\b(pesquis|buscar|busque|procure|pre[cç]o|comparar|compare|abrir|ver|ler|resum|produto|noticia|not[ií]cia|wikipedia|github|youtube|mercado\s*livre|amazon)\b/i, 'наид[а-я]+|найд[а-я]+|найти|наити|поищ[а-я]+|цен[а-я]+|сравн[а-я]+|откр[а-я]+|посмотр[а-я]+|прочита[а-я]+|новост[а-я]+|погод[а-я]+|википеди[а-я]+|ютуб[а-я]*|озон[а-я]*|яндекс[а-я]*');
 
 export function commandLikelyNeedsAccount(command: string): boolean {
   return PRIVATE_TASK_PATTERNS.test(normalize(command));
@@ -34,7 +36,7 @@ export function commandLooksPublic(command: string): boolean {
  *  caiu…") parava a tarefa. Vale numa tela quase vazia, como são as de verificação, ou com a caixinha à vista. */
 export function showsHumanCheck(observation: ObservedState): boolean {
   const els = observation.interactive_elements;
-  if (els.some(e => (e.role === 'checkbox' || e.tag === 'iframe') && /captcha|not a robot|n[aã]o sou um rob|(?:am|'m|are|sou|soy)\s+(?:a\s+|uma?\s+|una?\s+)?human|human\s+verification|verifica\S+\s+humana|turnstile|cloudflare/i.test(`${e.text || ''} ${e.aria || ''}`))) return true;
+  if (els.some(e => (e.role === 'checkbox' || e.tag === 'iframe') && /captcha|не робот|not a robot|n[aã]o sou um rob|(?:am|'m|are|sou|soy)\s+(?:a\s+|uma?\s+|una?\s+)?human|human\s+verification|verifica\S+\s+humana|turnstile|cloudflare/i.test(`${e.text || ''} ${e.aria || ''}`))) return true;
   const text = observation.text_sample || '';
   return text.trim().length < 800 && els.length < 20
     && CAPTCHA_PATTERNS.test(normalize([observation.title, text, els.map(e => `${e.text || ''} ${e.aria || ''} ${e.placeholder || ''}`).join(' ')].join(' ')));

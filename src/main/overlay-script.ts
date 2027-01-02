@@ -44,10 +44,10 @@ export const OVERLAY_DISMISS_SCRIPT = `
       if (el && vis(el)) return fire(el, 'consent:' + sel);
     }
     // 2) heurística por texto, SÓ dentro de um container de cookie/consent
-    const ACCEPT = /\\b(aceitar(?:\\s+(?:todos|tudo))?|aceito|concordo|accept(?:\\s+all)?|i\\s+agree|allow\\s+all|got\\s+it|entendi|continuar(?:\\s+e\\s+fechar)?|prosseguir|ok)\\b/i;
+    const ACCEPT = /\\b(aceitar(?:\\s+(?:todos|tudo))?|aceito|concordo|accept(?:\\s+all)?|i\\s+agree|allow\\s+all|got\\s+it|entendi|continuar(?:\\s+e\\s+fechar)?|prosseguir|ok)\\b|(?<![а-яё])(?:принять(?:\\s+все)?|принимаю|согласен|согласна|соглашаюсь|разрешить\\s+все|понятно|хорошо)(?![а-яё])/i;
     // BAD inclui termos de LOGIN/social — o porteiro NUNCA deve clicar "Continuar com Google",
     // "Entrar com", "Sign in", "Criar conta" etc. (isso inicia login, não dispensa cookie).
-    const BAD = /\\b(excluir|apagar|delete|remover|remove|sair|logout|cancelar|unsubscribe|descadastrar|reject|recusar|rejeitar|configurar|gerenciar|settings|manage|prefer|personaliz|com\\s+google|com\\s+facebook|com\\s+apple|com\\s+microsoft|continuar\\s+com|entrar\\s+com|fazer\\s+login|sign\\s*in|log\\s*in|continue\\s+with|criar\\s+conta|sign\\s*up|inscrever)\\b/i;
+    const BAD = /\\b(excluir|apagar|delete|remover|remove|sair|logout|cancelar|unsubscribe|descadastrar|reject|recusar|rejeitar|configurar|gerenciar|settings|manage|prefer|personaliz|com\\s+google|com\\s+facebook|com\\s+apple|com\\s+microsoft|continuar\\s+com|entrar\\s+com|fazer\\s+login|sign\\s*in|log\\s*in|continue\\s+with|criar\\s+conta|sign\\s*up|inscrever)\\b|удалить|выйти|отменить|отклонить|отказаться|настро|управл|войти|через\\s+(?:google|яндекс|vk|вк)|регистр|создать\\s+аккаунт|подпис/i;
     const CTX = '[id*="cookie" i],[class*="cookie" i],[id*="consent" i],[class*="consent" i],[id*="gdpr" i],[class*="gdpr" i],[id*="lgpd" i],[class*="lgpd" i],[id*="privacy" i],[class*="privacy" i],[id*="cmp" i],[class*="cmp" i],[aria-modal="true"],[role="dialog"]';
     const btns = Array.from(document.querySelectorAll('button, a[role="button"], [role="button"], input[type="button"], input[type="submit"], a[href="#"]'));
     for (const b of btns) {

@@ -51,7 +51,7 @@ export function searchUrlFor(query: string): string {
 /** Página da nova aba (a inicial do mecanismo, no idioma da interface). */
 export function newTabUrl(): string { return engineHome(current, getLang()); }
 
-export function searchEngineName(): string { return engineName(current); }
+export function searchEngineName(): string { return engineName(current, getLang()); }
 
 /** Página inicial de um mecanismo pronto = "nova aba" (a barra mostra o placeholder). */
 export function isNewTabPage(url?: string): boolean { return isEngineHome(url); }

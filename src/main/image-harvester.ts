@@ -29,8 +29,9 @@ const CONCURRENCY = 5;                 // downloads simultâneos (global)
 const MAX_PER_HOST = 2;               // simultâneos por host (educado, evita bloqueio)
 
 function slugify(s: string): string {
-  return (s || 'imagens').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'imagens';
+  // Só tira o acento das letras latinas: "й" sem o sinal é outra letra. Cirílico e outros alfabetos ficam.
+  return (s || 'imagens').toLowerCase().normalize('NFD').replace(/([a-z])[̀-ͯ]+/g, '$1').normalize('NFC')
+    .replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'imagens';
 }
 
 function extFromUrl(u: string): string {

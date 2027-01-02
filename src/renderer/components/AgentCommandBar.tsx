@@ -1,5 +1,6 @@
 import { keepRunning } from '../keep-running';
 import { asksToMakeHere } from '../../shared/page-edit';
+import { saidInRussian, saysYes } from '../../shared/russian';
 import { chatParts } from '../../shared/chat-text';
 import { asksWhatItDoes } from '../../shared/about-bah';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -112,9 +113,15 @@ const MODEL_SUGGESTIONS: Array<{ tier: string; models: Array<{ name: string; lab
   { tier: '~250GB', models: [{ name: 'llama3.1:405b' }] },
 ];
 
+/** Os avisos prontos do agente nascem em inglês; com a interface em russo, os que temos traduzidos saem em russo. */
+/** Endereço com acento ou letra russa: "кроссовки" em vez de "%D0%BA%D1%80…", que ainda esticava o painel. */
+const readable = (label: string): string => label.replace(/(?:%[0-9a-f]{2})+/gi, run => { try { return decodeURIComponent(run); } catch { return run; } });
+const inUi = (text: string): string => (getLang() === 'ru' && saidInRussian(text)) || text;
+
 // "sim/pode/faça/manda/bora…" — confirmação curta a uma proposta de ação do chat.
 // Só conta quando há proposta pendente E a mensagem é curta (evita falso positivo).
 function isAffirmative(msg: string): boolean {
+  if (saysYes(msg)) return true;
   const m = msg.trim();
   if (m.length > 28) return false;
   return /^(sim|isso( mesmo)?|isso a[ií]|pode( ser|\s+sim)?|claro|com certeza|fa[cç]a|faz|fazer|vai|vai l[aá]|manda( ver)?|bora|quero( sim)?|por favor|pfv?|ok|okay|beleza|blz|exato|perfeito|aham|uhum|sim por favor|sim pode|s)\s*[.!👍✅]*$/i.test(m);
@@ -393,9 +400,10 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
   // botão pequeno ao lado do "+", então nada de texto longo.
   const limitLabel = (min: number): string => {
     if (!min || min <= 0) return '∞';
-    if (min < 60) return `${min}min`;
+    const ru = getLang() === 'ru';
+    if (min < 60) return ru ? `${min} мин` : `${min}min`;
     const h = min / 60;
-    return `${Number.isInteger(h) ? h : h.toFixed(1)}h`;
+    return `${Number.isInteger(h) ? h : h.toFixed(1)}${ru ? ' ч' : 'h'}`;
   };
 
   // Chat POR ABA: cada aba tem sua própria conversa. A aba VISTA é a ativa; uma tarefa
@@ -698,7 +706,8 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
         } else if (event.kind === 'manual_help') {
           manualContinueRef.current = event.onContinue;
           setManualHelp({ message: event.message, instruction: event.instruction });
-          const mine = getLang() === 'en' ? null : spokenDone(event.instruction, getLang()) || spokenDone(event.message, getLang());
+          const ui = getLang();
+          const mine = ui === 'en' ? null : ui === 'ru' ? saidInRussian(event.instruction) || saidInRussian(event.message) : spokenDone(event.instruction, ui) || spokenDone(event.message, ui);
           push({ kind: 'help', message: mine || event.message, instruction: mine ? '' : event.instruction });
           voiceRef.current?.waiting(false);   // agora quem espera é ele
           voiceSay(event.instruction || event.message);
@@ -711,8 +720,8 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
           setPlanEditing(false);
         } else if (event.kind === 'confirm') {
           confirmActionsRef.current = { onConfirm: event.onConfirm, onCancel: event.onCancel };
-          setPendingConfirm({ message: event.message });
-          push({ kind: 'confirm', message: event.message });
+          setPendingConfirm({ message: inUi(event.message) });
+          push({ kind: 'confirm', message: inUi(event.message) });
           voiceRef.current?.waiting(false);
           voiceSay(event.message);   // confirmar é só com clique: voz pode ser de outra pessoa
         } else if (event.kind === 'result') {
@@ -720,22 +729,22 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
         } else if (event.kind === 'media') {
           push({ kind: 'media', mediaKind: event.mediaKind, paths: event.paths, dir: event.dir, total: event.total, label: event.label });
         } else {
-          push({ kind: 'event', event });
+          push({ kind: 'event', event: event.kind === 'status' ? { ...event, message: inUi(event.message) } : event });
         }
       }, abortController.signal, { ...opts, spoken: voiceOn(), heard: heardNowRef.current });
       voiceRef.current?.waiting(false);
       if (result.error) {
-        push({ kind: 'error', text: result.error });
+        push({ kind: 'error', text: inUi(result.error) });
         voiceSay(spokenDone(result.error, 'en') ? result.error : '⚠️ Voice problem');   // o erro técnico fica só escrito
       } else if ((result.done as any)?.reason) {
-        const reason = (result.done as any).reason;
+        const reason = inUi((result.done as any).reason);
         const said = (voiceOn() && await voiceRef.current?.own(reason)) || reason;   // a IA local às vezes termina em inglês
         push(result.sources?.length ? { kind: 'chat-assistant', text: said, sources: result.sources } : { kind: 'report', text: said });
         if (!toldLive) voiceSay(said);
         // Só toca o sino de "pronto" em SUCESSO. Tarefa cancelada/falha mostra o
         // texto, mas sem o chime/notificação de "✅ Bah" (que dava falsa sensação de êxito).
         // Conversando por voz ele já DISSE que terminou: sem sino nem aviso por cima.
-        if ((result.done as any).success !== false && !voiceOn()) notifyDone((result.done as any).reason);
+        if ((result.done as any).success !== false && !voiceOn()) notifyDone(inUi((result.done as any).reason));
       } else if (result.thought) {
         push({ kind: 'report', text: result.thought.split('\n').slice(-3).join('\n') });
         if (!voiceOn()) notifyDone(result.thought);
@@ -1153,7 +1162,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     manualContinueRef.current = null;
     setPendingConfirm(null);
     confirmActionsRef.current = null;
-    push({ kind: 'event', event: { kind: 'status', message: 'Canceling task...' } });
+    push({ kind: 'event', event: { kind: 'status', message: inUi('Canceling task...') } });
   };
 
   // Freio de segurança: usuário decidiu (Sim, pode / Cancelar) na ação de risco.
@@ -1180,7 +1189,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     const actions = confirmActionsRef.current;
     confirmActionsRef.current = null;
     setPendingConfirm(null);
-    push({ kind: 'event', event: { kind: 'status', message: ok ? '✅ You confirmed — continuing.' : '✖️ You canceled the action.' } });
+    push({ kind: 'event', event: { kind: 'status', message: inUi(ok ? '✅ You confirmed — continuing.' : '✖️ You canceled the action.') } });
     if (actions) (ok ? actions.onConfirm : actions.onCancel)();
   };
 
@@ -1189,7 +1198,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
     if (!resume) return;
     manualContinueRef.current = null;
     setManualHelp(null);
-    push({ kind: 'event', event: { kind: 'status', message: 'Continuing after the manual intervention...' } });
+    push({ kind: 'event', event: { kind: 'status', message: inUi('Continuing after the manual intervention...') } });
     resume(how !== 'message');
   };
 
@@ -1675,7 +1684,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
                             <span className="mm-name">{localCfg.enabled && m.name === localCfg.model ? '✓ ' : ''}{m.name}</span>
                             <span className="mm-meta">{[
                               m.params,
-                              m.sizeGB ? `${m.sizeGB}GB` : '',
+                              m.sizeGB ? (getLang() === 'ru' ? `${m.sizeGB} ГБ` : `${m.sizeGB}GB`) : '',
                               isLocalCompat() ? (m.loaded !== false ? t('set.modelLoaded') : t('set.modelAvailable')) : '',
                               // Window the server advertises (router --ctx-size, Ollama
                               // details): pick a model already knowing its context.
@@ -1707,7 +1716,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
                           ? <button className="mm-cancel" onClick={handleCancelPull} title={t('mm.stopTitle')}>{t('mm.stop')}</button>
                           : <button onClick={() => handlePull()} disabled={!pullName.trim()}>{t('mm.download')}</button>}
                       </div>
-                      {(pullMsg || startMsg) && <div className="mm-prog">{pullMsg || startMsg}</div>}
+                      {(pullMsg || startMsg) && <div className="mm-prog">{inUi(pullMsg || startMsg || '')}</div>}
                       <div className="mm-sugg">
                         <div className="mm-sugg-cap">{t('mm.suggestions')}</div>
                         {MODEL_SUGGESTIONS.map(g => {
@@ -1914,7 +1923,7 @@ export default function AgentCommandBar({ onExecute, onSendChat, onResearch, onC
         );
       })()}
       {voiceMood === 'off' && voiceSetup?.supported && !showSettings && !pendingConfirm && !planPreview && !manualHelp
-        && (inviteAsked || voiceSetup.job || (!voiceSetup.installed && !voiceSetup.hidden && feed.length === 0)) && (
+        && (inviteAsked || voiceSetup.job || (!voiceSetup.installed && !voiceSetup.hidden && feed.length === 0 && getLang() !== 'ru')) && (
         <VoiceInvite setup={voiceSetup} small={feed.length > 0}
           onTalk={() => { setInviteAsked(false); voiceRef.current?.tap(); }}
           onClose={() => { setInviteAsked(false); if (!voiceSetup.installed) void (window as any).electronAPI?.voiceHide?.(true); }} />
@@ -2303,7 +2312,7 @@ function StepCard({ step }: { step: StepRecord }) {
           borderRadius: '999px', padding: '1px 8px', flex: '0 0 auto',
         }}>{step.success ? '✓' : '✕'} {step.step}</span>
         <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontFamily: 'monospace', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {step.actionLabel}
+          {readable(step.actionLabel)}
         </span>
         {step.recovery && (
           <span style={{ fontSize: '9px', fontWeight: 700, color: recoveryColor, background: recoveryColor + '1f', border: `1px solid ${recoveryColor}55`, borderRadius: '4px', padding: '1px 5px', flex: '0 0 auto' }}>
@@ -2318,7 +2327,7 @@ function StepCard({ step }: { step: StepRecord }) {
 
       {step.evaluation && (
         <div style={{ fontSize: '10.5px', marginTop: '4px', color: evalKind === 'ok' ? '#86efac' : evalKind === 'fail' ? '#fca5a5' : 'var(--text-muted)' }}>
-          {evalKind === 'ok' ? '✅' : evalKind === 'fail' ? '❌' : '❓'} {step.evaluation}
+          {evalKind === 'ok' ? '✅' : evalKind === 'fail' ? '❌' : '❓'} {inUi(step.evaluation)}
         </div>
       )}
 
@@ -2349,7 +2358,7 @@ function ProgressLine({ event }: { event: Exclude<AgentProgressEvent, { kind: 's
   if (event.kind === 'plan_preview') return null;
   if (event.kind === 'media') return null; // renderizado pelo MediaStrip, não aqui
   if (event.kind === 'action') {
-    return <div className="result-action"><span className="result-desc">▶ {formatAction(event.action)}</span></div>;
+    return <div className="result-action"><span className="result-desc" style={{ overflowWrap: 'anywhere' }}>▶ {readable(formatAction(event.action))}</span></div>;
   }
   if (event.kind === 'result') {
     return (

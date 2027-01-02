@@ -2,7 +2,7 @@
 // FREE, offline, no API — uses the OS voices (e.g. "Microsoft Maria - pt-BR" on
 // Windows). Confirmed working in this Electron. Shared by the per-answer 🔊 button
 // (AgentCommandBar) and the "read this page" menu item (App). The voice follows the
-// UI language (pt/en/es). Only one utterance plays at a time (speechSynthesis is global).
+// UI language. Only one utterance plays at a time (speechSynthesis is global).
 import { getLang } from './i18n';
 
 // Voices populate LATE in Electron (getVoices() is empty on the first call, fills in
@@ -16,8 +16,8 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
   try { window.speechSynthesis.addEventListener('voiceschanged', refreshVoices); } catch {}
 }
 
-const LANG_MATCH: Record<string, RegExp> = { pt: /^pt/i, en: /^en/i, es: /^es/i };
-const LANG_TAG: Record<string, string> = { pt: 'pt-BR', en: 'en-US', es: 'es-ES' };
+const LANG_MATCH: Record<string, RegExp> = { pt: /^pt/i, en: /^en/i, es: /^es/i, ru: /^ru/i };
+const LANG_TAG: Record<string, string> = { pt: 'pt-BR', en: 'en-US', es: 'es-ES', ru: 'ru-RU' };
 
 function pickVoice(lang: string): SpeechSynthesisVoice | undefined {
   const voices = cachedVoices.length ? cachedVoices : (() => { refreshVoices(); return cachedVoices; })();

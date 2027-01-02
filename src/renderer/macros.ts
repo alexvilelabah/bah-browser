@@ -69,12 +69,29 @@ const NUM_WORDS: Record<string, number> = {
 
 const strip = (s: string) => s.normalize('NFD').replace(new RegExp('[\\u0300-\\u036f]', 'g'), '').toLowerCase();
 
+/** "Повтори", "сделай это ещё 5 раз", "повторяй каждые 10 минут". */
+function repeatInRussian(command: string): RepeatIntent | null {
+  const n = command.toLowerCase().replace(/ё/g, 'е').trim();
+  if (n.length > 90 || /(?<!\p{L})(?:песн|музык|видео|клип|плейлист|ответ|слов|фраз)\p{L}*/u.test(n)) return null;
+  const again = /(?<!\p{L})повтор(?:и|ите|яй|ить)(?!\p{L})/u.test(n), redo = /^(?:сделай|делай)(?:\s+это)?\s+(?:(?:еще|снова|опять|заново)|\d)/u.test(n);
+  if (!again && !(redo && n.length <= 40 && /(?<!\p{L})раз(?:а)?(?!\p{L})|снова|опять|заново|каждые/u.test(n))) return null;
+  const many = n.match(/(\d{1,6}|два|две|три|четыре|пять|десять|двадцать|сто|тысячу)\s+раз/u);
+  const WORDS: Record<string, number> = { два: 2, две: 2, три: 3, четыре: 4, пять: 5, десять: 10, двадцать: 20, сто: 100, тысячу: 1000 };
+  let times = many ? WORDS[many[1]] ?? (parseInt(many[1], 10) || 1) : 1;
+  if (/без\s+остановки|бесконечно|постоянно|весь\s+день/u.test(n)) times = 100000;
+  const every = n.match(/кажд(?:ые|ую|ый)\s+(?:(\d{1,4})\s*)?(сек|мин|час|ч(?!\p{L}))/u);
+  if (every && times === 1) times = 100000;
+  const intervalMs = every ? Number(every[1] || 1) * (every[2] === 'сек' ? 1000 : every[2] === 'мин' ? 60_000 : 3600_000) : undefined;
+  return { times: Math.min(Math.max(times, 1), 100000), intervalMs };
+}
+
 /**
  * "repete", "faz de novo", "repete 50 vezes", "faça isso mil vezes",
  * "repete a cada 5 minutos", "repete sem parar" → intenção de replay.
  * null = não é pedido de repetição (segue o fluxo normal).
  */
 export function parseRepeatIntent(command: string): RepeatIntent | null {
+  if (/[а-яё]/i.test(command)) return repeatInRussian(command);
   const n = strip(command).trim();
   if (n.length > 90) return null; // pedido longo = tarefa nova, não replay
   // "repet*" é inequívoco; "de novo"/"novamente" só vale em comando CURTO

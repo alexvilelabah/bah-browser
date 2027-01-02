@@ -1,6 +1,8 @@
 // "Faz um jogo estilo Mario": a IA conectada cria a página inteira e a pessoa vê nascer numa aba do Bah.
 // Aqui fica o que é puro (reconhecer o pedido, a regra dada à IA, cortar o código em partes).
 
+import { buildAsked, changeAsked, creationAsked, isRussian, pauseAsked, saveAsked, stopAsked } from './russian.ts';
+
 /** O que a IA recebe no lugar das regras do navegador: aqui ela só cria. Só regras TÉCNICAS (montar em partes, não
  *  quebrar): nada que sugira gênero, cenário ou estilo. A versão antiga dizia "chão, herói, plataformas, coisas para
  *  coletar, inimigos", e todo jogo, de qualquer IA, saía parecido. */
@@ -47,6 +49,7 @@ const ELSEWHERE = /(?:\b(?:n[oa]|on|in|en)\s+(?:facebook|instagram|wix|wordpress
 
 /** Pedido de criar algo do zero que roda numa página (jogo, site, calculadora). */
 export function asksToBuild(msg: string): boolean {
+  if (isRussian(msg) && buildAsked(msg)) return buildAsked(msg) === true;
   return (LATIN.test(msg) || ENGLISH.test(msg)) && !ELSEWHERE.test(msg) && !/^\s*(?:como|how|por ?qu[eê]|why|what|o que|qual)\b/i.test(msg);
 }
 
@@ -64,6 +67,7 @@ const ON_PAGE = /(?<![\p{L}])(?:aqui|aqu[ií]|ac[aá]|here|nel[ea]|in it|n?ess[e
 const BARE = new RegExp(String.raw`^\s*(?:um|uma|un|una|an?)\s+(?:[\p{L}\d'-]+\s+){0,3}?(?:${THING}|${KINDS})${NOT_ABOUT}`, 'iu');   // falando, a primeira palavra às vezes se perde
 /** Pode ser pedido de criar ("quero um jogo de nave", "um jogo estilo pixel art"), mas também de achar pronto: a IA decide. */
 export function mightAskToBuild(msg: string): boolean {
+  if (isRussian(msg) && buildAsked(msg) === 'maybe') return true;
   return !asksToBuild(msg) && msg.length < 500 && (MIGHT.test(msg) || BARE.test(msg) || ((MAKES_SOMETHING.test(msg) || DRAWS.test(msg)) && !ON_PAGE.test(msg))) && !ELSEWHERE.test(msg) && !/^\s*(?:como|how|por ?qu[eê]|why|what|o que|qual|quem|who|qui[eé]n)\b/i.test(msg);
 }
 /** where: o título da aba aberta, para não criar do zero o que era para fazer num editor que já está na tela. */
@@ -186,6 +190,7 @@ export function creationFileName(title: string): string {
 
 /** Olhando uma criação: o que a pessoa escreve é uma mudança nela, a não ser pergunta ou outra tarefa do navegador. */
 export function asksToChange(msg: string): boolean {
+  if (isRussian(msg)) return changeAsked(msg);
   if (/\?\s*$/.test(msg) || /https?:\/\//i.test(msg)) return false;
   if (/\b(?:playlists?|e-?mails?|whats?app|gmail|telegram)\b/i.test(msg)) return false;   // outra tarefa do navegador
   // "Ficou muito bom" não é pedido; "gostei, mas deixa mais rápido" é.
@@ -196,21 +201,23 @@ export function asksToChange(msg: string): boolean {
 }
 
 /** "Para", olhando uma criação em andamento. */
-export const asksToStop = (msg: string): boolean => /^\s*(?:par[ae]r?|stop|cancel[ae]?r?|det[eé]n(?:te)?)(?:\s+(?:tudo|a[ií]|isso|it|now|agora))?\s*[.!]*\s*$/i.test(msg);
+export const asksToStop = (msg: string): boolean => stopAsked(msg) || /^\s*(?:par[ae]r?|stop|cancel[ae]?r?|det[eé]n(?:te)?)(?:\s+(?:tudo|a[ií]|isso|it|now|agora))?\s*[.!]*\s*$/i.test(msg);
 
 /** "Pausa" / "continua", com a criação já pronta na tela. null = não é isso. */
 export function asksToPause(msg: string): boolean | null {
+  if (isRussian(msg)) return pauseAsked(msg);
   const m = msg.trim().replace(/[.!\s]+$/, '');
   if (/^(?:paus[ae]r?|pause|pausa|para)(?:\s+(?:o|a|the|el|la)\s+\p{L}+)?$/iu.test(m)) return true;
   return /^(?:continu[ae]r?|continue|despaus[ae]r?|resume|retom[ae]r?|unpause|segu[ei]r?|sigue)(?:\s+(?:o|a|the|el|la)\s+\p{L}+)?$/iu.test(m) ? false : null;
 }
 
 /** "Salva o jogo (numa pasta)", olhando uma criação: abre a escolha de pasta. */
-export const asksToSave = (msg: string): boolean =>
+export const asksToSave = (msg: string): boolean => (isRussian(msg) && saveAsked(msg)) ||
   /^\s*(?:(?:bah|agora|now|por favor|please|pode|can you|quero|eu quero)[\s,]+)*(?:salv[aeo]r?|save|guard[aeo]r?|baix[aeo]r?|download)\s+(?:(?:o|a|the|el|la|esse|essa|meu|minha|my|this|isso|it|este|esta)\s*)?(?:joguinho|jogo|juego|game|site|sitio|p[aá]gina|page|app|cria[cç][aã]o)?(?:\s+(?:n[ao]|numa?|em|in|into|to|on|en|pra|para)\s+[\p{L}\s]{1,30})?\s*[.!]*\s*$/iu.test(msg);
 
 /** "Abre o jogo": quer voltar para o que acabou de ser criado. */
 export function asksToOpenCreation(msg: string): boolean {
+  if (isRussian(msg)) return creationAsked(msg);
   return /^\s*(?:(?:bah|agora|now|ent[aã]o|por favor|please)[\s,]+)*(?:abr[aei]|abrir|open|rod[ae]r?|run|jog[au]r?|play|mostr[ae]r?|show|abre)\s+(?:me\s+)?(?:o|a|the|el|la|esse|essa|meu|minha|my)\s+(?:joguinho|jogo|juego|game|site|sitio|website|p[aá]gina|page|app|aplicativo|calculadora|calculator|cria[cç][aã]o)\s*(?:a[ií]|de novo|again|agora|now|que (?:voc[eê]|tu) (?:fez|criou))?\s*[.!]*\s*$/i.test(msg);
 }
 

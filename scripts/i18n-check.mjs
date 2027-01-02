@@ -1,4 +1,4 @@
-// Rede de segurança do i18n: garante que TODA chave existe em en, pt e es —
+// Rede de segurança do i18n: garante que TODA chave existe em en, pt, es e ru —
 // tanto na UI (src/renderer/i18n.ts) quanto nos menus nativos (src/main/main.ts).
 // Roda no build (prebuild): se faltar uma tradução em qualquer idioma, o build FALHA
 // com a lista do que falta. Assim é impossível shipar a interface pela metade.
@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const LANGS = ['en', 'pt', 'es'];
+const LANGS = ['en', 'pt', 'es', 'ru'];
 
 // Extrai o conjunto de chaves de um bloco de idioma (`  <lang>: { 'chave': '...', ... }`).
 function blockKeys(text, lang) {
@@ -38,7 +38,7 @@ function check(label, file) {
     if (!k) { console.error(`✗ ${label}: bloco do idioma "${l}" não encontrado em ${file}`); return false; }
     sets[l] = k;
   }
-  const all = new Set([...sets.en, ...sets.pt, ...sets.es]);
+  const all = new Set(LANGS.flatMap(l => [...sets[l]]));
   let ok = true;
   for (const key of [...all].sort()) {
     const missing = LANGS.filter(l => !sets[l].has(key));
@@ -53,7 +53,7 @@ allOk = check('UI (renderer/i18n.ts)', 'src/renderer/i18n.ts') && allOk;
 allOk = check('Menus nativos (main.ts)', 'src/main/main.ts') && allOk;
 
 if (!allOk) {
-  console.error('\n💡 Toda chave de texto precisa existir em en, pt E es. Adicione a(s) que falta(m) e rode de novo.');
+  console.error(`\n💡 Toda chave de texto precisa existir em ${LANGS.join(', ')}. Adicione a(s) que falta(m) e rode de novo.`);
   process.exit(1);
 }
-console.log('\ni18n OK — en/pt/es em paridade total. 🌐');
+console.log(`\ni18n OK — ${LANGS.join('/')} em paridade total. 🌐`);

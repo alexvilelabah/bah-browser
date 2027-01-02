@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { t } from '../i18n';
-import { fmtBytes } from '../torrent-bytes';
+import { getLang, t, tn, units } from '../i18n';
+import { fmtBytes as bytes } from '../torrent-bytes';
+
+const fmtBytes = (n?: number): string => units(bytes(n));
 
 // Card "Salvar ou Tocar" (estilo Brave/WebTorrent). Presentacional: recebe o estado do
 // torrent do App e chama window.electronAPI pra tocar/salvar. Streaming = <video> apontando
@@ -61,8 +63,8 @@ export default function TorrentSheet({ torrent, onSetSaving, onClose }: Props) {
 
         {torrent.phase === 'choosing' && (
           <div className="tsheet-meta">
-            {files.length} {files.length === 1 ? t('torrent.file') : t('torrent.filesN')} · {fmtBytes(totalSize)}
-            {torrent.stats && <span className="tsheet-peers"> · {torrent.stats.peers} {t('torrent.peers')}</span>}
+            {files.length} {getLang() === 'ru' ? tn('torrent.filesN', files.length) : files.length === 1 ? t('torrent.file') : t('torrent.filesN')} · {fmtBytes(totalSize)}
+            {torrent.stats && <span className="tsheet-peers"> · {torrent.stats.peers} {tn('torrent.peers', torrent.stats.peers)}</span>}
           </div>
         )}
 

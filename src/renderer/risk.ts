@@ -3,6 +3,8 @@
 // confirmation BEFORE running it. Deliberately conservative: only STRONG terms (won't
 // nag on "remove filter", "clear search" etc.). Looks at the LABEL of the button/field
 // the agent is about to touch. Pure function → testable.
+import { withRussian } from '../shared/russian.ts';
+
 export interface RiskInfo { kind: string; label: string }
 
 export function classifyRisk(
@@ -17,18 +19,18 @@ export function classifyRisk(
   const shown = (label || '').trim().slice(0, 60);
 
   // filling a card field → confirm the DATA (not every fill)
-  const CARD = /\b(numero do cartao|card number|cartao de credito|cartao de debito|cvv|cvc|codigo de seguranca|security code|validade do cartao)\b/;
+  const CARD = withRussian(/\b(numero do cartao|card number|cartao de credito|cartao de debito|cvv|cvc|codigo de seguranca|security code|validade do cartao)\b/, 'номер карты|данные карты|банковск[а-я]+ карт[а-я]+|срок деиствия(?: карты)?|код безопасности|(?:владелец|держатель) карты');   // norm() tira o sinal do й
   if (actionType === 'fill_ref' || actionType === 'fill') {
     return CARD.test(hay) ? { kind: 'card data', label: shown || 'card field' } : null;
   }
 
   // cliques (click_ref / click_text)
-  const PAY = /\b(pagar|pague|pagar agora|pagamento|finalizar (compra|pedido|a compra)|confirmar (pedido|compra|pagamento)|comprar agora|fazer pedido|place order|buy now|complete (purchase|order|payment)|checkout|finalizar e pagar|assinar agora|assinar plano|transferir|enviar pix)\b/;
-  const DEL = /\b(excluir|apagar|deletar|delete|remover|remove|descartar|discard|esvaziar (a )?lixeira|empty trash|excluir conta|delete account|remover conta|remove account|apagar tudo|delete all|excluir permanentemente|delete permanently|excluir email|excluir mensagem|excluir tudo)\b/;
+  const PAY = withRussian(/\b(pagar|pague|pagar agora|pagamento|finalizar (compra|pedido|a compra)|confirmar (pedido|compra|pagamento)|comprar agora|fazer pedido|place order|buy now|complete (purchase|order|payment)|checkout|finalizar e pagar|assinar agora|assinar plano|transferir|enviar pix)\b/, 'оплатить|перейти к оплате|купить (?:сеичас|в (?:один|1) клик)|оформить (?:заказ|подписку|покупку)|заказать|подтвердить (?:заказ|оплату|покупку|платеж|перевод)|завершить (?:заказ|покупку)|(?:перевести|отправить) (?:деньги|средства|перевод)|пополнить(?: счет| баланс)?');
+  const DEL = withRussian(/\b(excluir|apagar|deletar|delete|remover|remove|descartar|discard|esvaziar (a )?lixeira|empty trash|excluir conta|delete account|remover conta|remove account|apagar tudo|delete all|excluir permanentemente|delete permanently|excluir email|excluir mensagem|excluir tudo)\b/, 'удалить|удалить навсегда|очистить корзину|стереть');
   // Benign words that defuse a delete/remove match (clearing UI state or social toggles
   // like/unlike/subscribe/follow/vote). e.g. "remove like" on an already-liked video must
   // NOT prompt. Real destructive deletes (file/email/account/server) have none of these.
-  const BENIGN_CLEAR = /\b(busca|pesquisa|search|filtro|filtros|filter|filters|campo|field|texto|text|rascunho|draft|carrinho|cart|formulario|form|like|gostei|curtir|descurtir|dislike|playlist|inscri\w*|subscrib\w*|unsubscribe|seguir|unfollow|follow|voto|votar|vote|upvote|downvote|reacao|reaction|notificac\w*|notification)\b/;
+  const BENIGN_CLEAR = withRussian(/\b(busca|pesquisa|search|filtro|filtros|filter|filters|campo|field|texto|text|rascunho|draft|carrinho|cart|formulario|form|like|gostei|curtir|descurtir|dislike|playlist|inscri\w*|subscrib\w*|unsubscribe|seguir|unfollow|follow|voto|votar|vote|upvote|downvote|reacao|reaction|notificac\w*|notification)\b/, 'поиск[а-я]*|запрос|фильтр[а-я]*|пол[ея]|текст|черновик|из корзины|из избранного|форм[аыу]|лаик|оценку|плеилист[а-я]*|подписк[а-я]+|голос|реакци[а-я]+|уведомлени[а-я]+');
   if (PAY.test(hay)) return { kind: 'payment', label: shown || 'payment' };
   if (DEL.test(hay) && !BENIGN_CLEAR.test(hay)) return { kind: 'deletion', label: shown || 'deletion' };
   return null;
@@ -43,7 +45,15 @@ export function classifyRisk(
 // gatos", acabou clicando em CURTIR no vídeo (3x) na conta logada do usuário.
 //
 // Cada família junta: (a) como o BOTÃO se chama na página, (b) como o usuário PEDIRIA.
-const SOCIAL: Array<{ kind: string; button: RegExp; asked: RegExp }> = [
+const SOCIAL_RU: Record<string, [button: string, asked: string]> = {
+  dislike: ['не нравится|дизлаик', 'не нравится|дизлаик[а-я]*'],
+  like: ['(?:мне )?нравится|лаик|лаикнуть', '(?:мне )?нравится|лаик[а-я]*'],
+  share: ['поделиться|переслать|репост', 'подел[а-я]+|переш?л[а-я]+|репост[а-я]*'],
+  subscribe: ['подписаться|отслеживать', 'подпи[а-я]+|отслеж[а-я]+'],
+  publish: ['опубликовать|запостить|отправить комментарии', 'опублик[а-я]+|запост[а-я]+|выложи[а-я]*|пост[а-я]{0,2}|комментар[а-я]+|прокомментир[а-я]+'],
+  comment: ['комментировать|прокомментировать|оставить комментарии', 'комментар[а-я]+|прокомментир[а-я]+'],
+};
+const SOCIAL = ([
   // dislike ANTES de like: "Não gostei" contém "gostei" — o padrão mais específico
   // precisa ganhar, senão o rótulo sai errado (bloqueia igual, mas avisa a coisa errada).
   { kind: 'dislike',   button: /\b(dislike|descurtir|nao\s*gostei|downvote|thumbs?\s*down)\b/,
@@ -58,7 +68,10 @@ const SOCIAL: Array<{ kind: string; button: RegExp; asked: RegExp }> = [
                        asked:  /\b(public\w+|post\w+|tweet\w*|coment\w+|comment)\b/ },
   { kind: 'comment',   button: /\b(comentar|comment)\b/,
                        asked:  /\b(coment\w+|comment)\b/ },
-];
+] as Array<{ kind: string; button: RegExp; asked: RegExp }>).map(s => {
+  const [button, asked] = SOCIAL_RU[s.kind];
+  return { kind: s.kind, button: withRussian(s.button, button), asked: withRussian(s.asked, asked) };
+});
 
 /**
  * Devolve o "kind" da ação social a BLOQUEAR, ou null se pode seguir.
@@ -115,7 +128,7 @@ export function riskForAction(
     case 'press': {
       // Enter can submit a payment. With no label, only brake on a checkout page.
       const k = (action.key || '').toLowerCase();
-      const checkout = !!currentUrl && /checkout|payment|pagamento|\/cart\b|carrinho|comprar|order\/?confirm|pedido\/?confirm|finalizar/i.test(currentUrl);
+      const checkout = !!currentUrl && /checkout|payment|pagamento|\/cart\b|carrinho|comprar|order\/?confirm|pedido\/?confirm|finalizar|oplata|oformlenie/i.test(currentUrl);
       return (k === 'enter' || k === 'return') && checkout ? { kind: 'payment', label: 'Enter on the payment page' } : null;
     }
     default:

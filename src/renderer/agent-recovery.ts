@@ -91,27 +91,29 @@ export interface RecoveryInput {
   commandRequiresThisSite: boolean;
 }
 
+import { withRussian } from '../shared/russian.ts';
+
 // ────────────────────────────────────────────────────────────────────────
 // Padrões de detecção
 // ────────────────────────────────────────────────────────────────────────
 
-const LOGIN_PATTERNS = /\b(sign\s*in|log\s*in|entrar|fazer\s*login|fa[cç]a\s*login|criar?\s*conta|create\s*account|continue?\s*com?\s*google|continue?\s*with\s*(google|facebook|apple)|registr[ae]r|sign\s*up|cadastr[ae]r|iniciar?\s*sess[aã]o)\b/i;
+const LOGIN_PATTERNS = withRussian(/\b(sign\s*in|log\s*in|entrar|fazer\s*login|fa[cç]a\s*login|criar?\s*conta|create\s*account|continue?\s*com?\s*google|continue?\s*with\s*(google|facebook|apple)|registr[ae]r|sign\s*up|cadastr[ae]r|iniciar?\s*sess[aã]o)\b/i, 'войти|вход|авториз[а-я]+|зарегистрироваться|регистрация|создать аккаунт');
 
-const LOGIN_BLOCK_PATTERNS = /\b(fa[cç]a\s*login\s*para\s*continuar|log\s*in\s*to\s*continue|sign\s*in\s*required|login\s*required|please\s*sign\s*in|entre\s*para\s*ver|you\s*must\s*be\s*logged\s*in|crie?\s*uma?\s*conta\s*para)\b/i;
+const LOGIN_BLOCK_PATTERNS = withRussian(/\b(fa[cç]a\s*login\s*para\s*continuar|log\s*in\s*to\s*continue|sign\s*in\s*required|login\s*required|please\s*sign\s*in|entre\s*para\s*ver|you\s*must\s*be\s*logged\s*in|crie?\s*uma?\s*conta\s*para)\b/i, 'войдите,? чтобы [а-я]+|чтобы [а-я]+,? войдите|необходимо (?:войти|авторизоваться)|требуется (?:вход|авторизация)|авторизуйтесь|войдите в (?:аккаунт|систему|профиль)');
 
-const CAPTCHA_PATTERNS = /\b(captcha|recaptcha|hcaptcha|n[aã]o\s*sou\s*um?\s*rob[oô]|i\s*am\s*not\s*a\s*robot|verifi(que|car|ca[cç][aã]o)\s*(que\s*voc[eê]\s*[eé]\s*humano|humana|human)|cloudflare|challenge|verify\s*you\s*are\s*human|checking\s*your\s*browser|just\s*a\s*moment|one\s*more\s*step|security\s*check|bot\s*detection|automated\s*access)\b/i;
+const CAPTCHA_PATTERNS = withRussian(/\b(captcha|recaptcha|hcaptcha|n[aã]o\s*sou\s*um?\s*rob[oô]|i\s*am\s*not\s*a\s*robot|verifi(que|car|ca[cç][aã]o)\s*(que\s*voc[eê]\s*[eé]\s*humano|humana|human)|cloudflare|challenge|verify\s*you\s*are\s*human|checking\s*your\s*browser|just\s*a\s*moment|one\s*more\s*step|security\s*check|bot\s*detection|automated\s*access)\b/i, 'капч[а-я]+|(?:я|вы) не робот|а не робот|подтвердите,? что вы (?:человек|не робот)|запросы отправляли вы|проверка безопасности|проверяем (?:ваш )?браузер');
 
-const PAYWALL_PATTERNS = /\b(assine?\s*para\s*(continuar|ler|acessar)|subscriber\s*only|subscribers?\s*only|exclusive\s*content|conte[uú]do\s*exclusivo|paywall|unlock\s*this\s*(article|content)|read\s*more\s*with\s*(a\s*)?subscription|acesse?\s*o\s*conte[uú]do\s*completo|conte[uú]do\s*bloqueado|locked\s*content)\b/i;
+const PAYWALL_PATTERNS = withRussian(/\b(assine?\s*para\s*(continuar|ler|acessar)|subscriber\s*only|subscribers?\s*only|exclusive\s*content|conte[uú]do\s*exclusivo|paywall|unlock\s*this\s*(article|content)|read\s*more\s*with\s*(a\s*)?subscription|acesse?\s*o\s*conte[uú]do\s*completo|conte[uú]do\s*bloqueado|locked\s*content)\b/i, 'только для подписчиков|оформите подписку,? чтобы|доступно? (?:только )?(?:подписчикам|по подписке)');
 
-const ACCESS_DENIED_PATTERNS = /\b(access\s*denied|acesso\s*negado|forbidden|unusual\s*traffic|automated\s*requests|tr[aá]fego\s*incomum|too\s*many\s*requests|rate\s*limit|blocked|bloqueado)\b/i;
+const ACCESS_DENIED_PATTERNS = withRussian(/\b(access\s*denied|acesso\s*negado|forbidden|unusual\s*traffic|automated\s*requests|tr[aá]fego\s*incomum|too\s*many\s*requests|rate\s*limit|blocked|bloqueado)\b/i, 'доступ (?:запрещ[её]н|ограничен|закрыт)|слишком много запросов|заблокирован[аоы]?');
 
-const NOT_FOUND_PATTERNS = /\b(404|not\s*found|p[aá]gina\s*n[aã]o\s*encontrada|page\s*removed|removid[ao]|indispon[ií]vel|unavailable|sold\s*out|esgotado|n[aã]o\s*encontramos\s*resultados|no\s*results\s*found)\b/i;
+const NOT_FOUND_PATTERNS = withRussian(/\b(404|not\s*found|p[aá]gina\s*n[aã]o\s*encontrada|page\s*removed|removid[ao]|indispon[ií]vel|unavailable|sold\s*out|esgotado|n[aã]o\s*encontramos\s*resultados|no\s*results\s*found)\b/i, 'страница (?:не найдена|удалена)|ничего не (?:найдено|нашлось)|нет в наличии|товар закончился');
 
-const DEAD_END_PATTERNS = /\b(instale?\s*(o\s*)?app|install\s*(the\s*)?app|download\s*(our|the)\s*app|abrir?\s*no\s*aplicativo|open\s*in\s*app|get\s*the\s*app|baixe?\s*o\s*app|verifica[cç][aã]o\s*por\s*sms|phone\s*verification|two.factor|2fa|instale?\s*(a\s*)?(extens[aã]o|extension))\b/i;
+const DEAD_END_PATTERNS = withRussian(/\b(instale?\s*(o\s*)?app|install\s*(the\s*)?app|download\s*(our|the)\s*app|abrir?\s*no\s*aplicativo|open\s*in\s*app|get\s*the\s*app|baixe?\s*o\s*app|verifica[cç][aã]o\s*por\s*sms|phone\s*verification|two.factor|2fa|instale?\s*(a\s*)?(extens[aã]o|extension))\b/i, '(?:скачайте|установите) (?:наше )?приложение|откр(?:ыть|ойте) в приложении|код из (?:смс|sms)|подтвердите номер телефона|двухфакторн[а-я]+ [а-я]+|установите расширение');
 
-const SENSITIVE_ACTION_PATTERNS = /\b(comprar|buy|purchase|pagar|pay|checkout|finalizar\s*compra|place\s*order|confirmar?\s*pedido|transferir|transfer|cancelar\s*assinatura|cancel\s*subscription|apagar|delete|excluir|remove|publicar|publish|post|enviar\s*e-?mail|send\s*email|aceitar\s*contrato|accept\s*terms|assinar\s*contrato)\b/i;
+const SENSITIVE_ACTION_PATTERNS = withRussian(/\b(comprar|buy|purchase|pagar|pay|checkout|finalizar\s*compra|place\s*order|confirmar?\s*pedido|transferir|transfer|cancelar\s*assinatura|cancel\s*subscription|apagar|delete|excluir|remove|publicar|publish|post|enviar\s*e-?mail|send\s*email|aceitar\s*contrato|accept\s*terms|assinar\s*contrato)\b/i, 'купить|оплатить|заказать|оформить заказ|подтвердить (?:заказ|оплату)|перевести деньги|отменить подписку|удалить|опубликовать|отправить письмо|принять условия|подписать договор');
 
-const COOKIE_CLOSE_PATTERNS = /\b(rejeitar|reject(\s*all)?|recusar|aceitar|accept(\s*all)?|concordo|agree|i\s*understand|entendi|fechar|close|dismiss|got\s*it|ok|continuar\s*sem|continue\s*without|manage\s*(cookies|preferences)|gerenciar)\b/i;
+const COOKIE_CLOSE_PATTERNS = withRussian(/\b(rejeitar|reject(\s*all)?|recusar|aceitar|accept(\s*all)?|concordo|agree|i\s*understand|entendi|fechar|close|dismiss|got\s*it|ok|continuar\s*sem|continue\s*without|manage\s*(cookies|preferences)|gerenciar)\b/i, 'отклонить|отказаться|принять|принимаю|согласен|согласна|соглашаюсь|понятно|хорошо|закрыть|продолжить без');
 
 const REDIRECT_SUSPICIOUS_DOMAINS = /\b(bit\.ly|tinyurl|t\.co|goo\.gl|cutt\.ly|rebrand\.ly|shorturl|clicktracker|redirect|ad\.|ads\.|doubleclick|adclick)\b/i;
 
@@ -140,23 +142,23 @@ function looksLikeInterstitial(input: RecoveryInput): boolean {
 }
 
 /** Titles that challenge pages actually use (Cloudflare, reCAPTCHA/hCaptcha gates, Amazon). */
-const CAPTCHA_TITLE = /^\s*(just a moment|attention required|one more step|security check|verifying you are human|human verification|are you a (robot|human)|robot check|captcha|um momento|verifica[cç][aã]o de seguran[cç]a)/i;
+const CAPTCHA_TITLE = /^\s*(just a moment|attention required|one more step|security check|verifying you are human|human verification|are you a (robot|human)|robot check|captcha|um momento|verifica[cç][aã]o de seguran[cç]a|(?:вы|я) не робот|проверка безопасности|один момент)/i;
 
 /** A captcha widget among the controls (checkbox/iframe), not a link whose text mentions one. */
 function hasCaptchaWidget(input: RecoveryInput): boolean {
   return input.elements.some(e =>
     (e.role === 'checkbox' || e.tag === 'iframe')
-    && /captcha|not a robot|n[aã]o sou um rob|human|turnstile|cloudflare|challenge/i.test(`${e.text || ''} ${e.aria || ''}`));
+    && /captcha|не робот|not a robot|n[aã]o sou um rob|human|turnstile|cloudflare|challenge/i.test(`${e.text || ''} ${e.aria || ''}`));
 }
 
 function findCookieCloseButton(input: RecoveryInput): { ref: number; text: string } | null {
   // Prioridade: "Rejeitar" > "Rejeitar todos" > "Fechar" > "Aceitar"
   const priorities = [
-    /^(rejeitar|reject|recusar|decline)/i,
+    /^(rejeitar|reject|recusar|decline|отклонить|отказаться|только необходимые)/i,
     /^(rejeitar\s*tudo|reject\s*all|recusar\s*tudo|decline\s*all)/i,
-    /^(fechar|close|dismiss|x)$/i,
+    /^(fechar|close|dismiss|x|закрыть)$/i,
     /^(continuar\s*sem|continue\s*without|manage)/i,
-    /^(aceitar|accept|concordo|agree|ok|got\s*it|entendi)/i,
+    /^(aceitar|accept|concordo|agree|ok|got\s*it|entendi|принять|принимаю|соглас|соглашаюсь|понятно|хорошо)/i,
   ];
   for (const pattern of priorities) {
     const match = input.elements.find(e => {
@@ -364,7 +366,7 @@ export function diagnose(input: RecoveryInput): RecoveryVerdict {
     // Isto roda DEPOIS do clique. Se a pessoa já autorizou, acabar a tarefa aqui a deixa pela metade: apagava o cubo e
     // nunca fazia a bola. Apagar/remover já foi julgado antes do clique (risk.ts); só para se a pessoa cancelou.
     const cancelled = (input.lastResult as any)?.reason === 'user_cancelled';
-    const beyondDeleting = SENSITIVE_ACTION_PATTERNS.test(targetText.replace(/\b(apagar|delete|excluir|remove)\b/gi, ' '));
+    const beyondDeleting = SENSITIVE_ACTION_PATTERNS.test(targetText.replace(/\b(apagar|delete|excluir|remove)\b|удалить/gi, ' '));
     if (targetText && !input.personApproved && (cancelled || beyondDeleting) && SENSITIVE_ACTION_PATTERNS.test(targetText)) {
       return {
         decision: 'ask_user',

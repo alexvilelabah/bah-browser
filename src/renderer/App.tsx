@@ -11,6 +11,7 @@ import MusicChip from './components/MusicChip';
 import { musicOrder, musicRequest, songTitle } from '../shared/music-request';
 import { heardNameFrom, heardNamePrompt } from '../shared/heard-name';
 import { asksMyName, firstNameFrom } from '../shared/spoken-text';
+import { isRussian, saidInRussian, routeOf } from '../shared/russian';
 import { closeOthersIds, closeRightIds, nextActiveAfterClose } from '../shared/tab-strip';
 import { actionOutcome, controlsKey, fieldChanges, missedNotes, newLines } from '../shared/page-text';
 import { renderPage } from '../shared/page-view';
@@ -30,7 +31,7 @@ import HwMonitor from './components/HwMonitor';
 import { classifyRisk, riskForAction, socialActionToBlock, RiskInfo } from './risk';
 import { stripTrackingParams } from '../main/tracking-params';
 import { speak, stopSpeaking, isSpeaking } from './tts';
-import { t, onLangChange, getLang, googleLocaleParams, bingLocale, uiLangName } from './i18n';
+import { t, tn, units, onLangChange, getLang, googleLocaleParams, bingLocale, uiLangName } from './i18n';
 import WebViewContainer from './components/WebViewContainer';
 import PermissionPrompt, { type SitePermAsk } from './components/PermissionPrompt';
 import PasswordSavePrompt from './components/PasswordSavePrompt';
@@ -315,7 +316,12 @@ declare global {
 }
 
 /** Idioma da resposta: o do pedido quando é claro (pedido em inglês com a tela em português); senão, o da tela. */
+/** Um aviso pronto (escrito em inglês no código), em russo para quem usa o Bah em russo. */
+const inRussian = (text: string): string => (getLang() === 'ru' && saidInRussian(text)) || text;
+
 function replyLangName(ask: string): string {
+  // Quem escreve em russo recebe em russo, mesmo com a interface em outro idioma. (Com і/ї/є é ucraniano.)
+  if (isRussian(ask) && !/[іїєґў]/i.test(ask) && !uiLangName().includes('Russian')) return 'Russian';
   const said = clearLangName(ask);
   return said && !uiLangName().includes(said) ? said : uiLangName();
 }
@@ -1676,6 +1682,11 @@ export default function App() {
   // da caixa (agir / página atual / web / chat). Chamada barata (resposta de UMA palavra, stateless).
   // Retorna null em qualquer falha/timeout → o AgentCommandBar usa o roteador determinístico.
   const classifyIntent = useCallback(async (msg: string): Promise<'action' | 'page' | 'web' | 'chat' | null> => {
+    if (isRussian(msg)) {
+      const at = store.activeTab?.url || '';
+      const route = routeOf(msg, /^https?:\/\//.test(at) && !isNewTabPage(at));
+      if (route) return route;
+    }
     // ── Pré-classificador determinístico (0 token, 0 latência) ──
     // Padrões de ALTA precisão resolvem na hora os casos óbvios — a resposta começa já,
     // sem esperar o round-trip (até 6s) do classificador na nuvem. Só entra aqui o que é
@@ -2079,7 +2090,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                               {fmtSize(d.bytes)}{d.totalBytes ? ' / ' + fmtSize(d.totalBytes) : ''}
                               {active && !d.paused && d.speedBps ? ' · ' + fmtSpeed(d.speedBps) : ''}
                               {active && !d.paused && d.etaSec != null ? ' · ' + fmtEta(d.etaSec) : ''}
-                              {active && !d.paused && d.engine && d.connections ? ` · ${d.connections} ${t('dl.conns')}` : ''}
+                              {active && !d.paused && d.engine && d.connections ? ` · ${d.connections} ${tn('dl.conns', d.connections)}` : ''}
                             </span>
                             <span className="dl-actions">
                               {/* Vídeo do botão "Baixar" do YouTube (yt-dlp): não pausa; cancelar
@@ -2439,7 +2450,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                   'Below is the content of a web page the user is looking at.',
                   'Write exactly 3 SHORT questions (max 10 words each) that this user would plausibly ask ABOUT THIS PAGE.',
                   'They must be answerable from the page. Be specific to its actual content — no generic questions.',
-                  `Write them in ${getLang() === 'pt' ? 'Portuguese' : getLang() === 'es' ? 'Spanish' : 'English'}.`,
+                  `Write them in ${uiLangName()}.`,
                   'Output ONLY the 3 questions, one per line, with no numbering, quotes or extra text.',
                   '',
                   '=== PAGE ===',
@@ -4685,7 +4696,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                       if (gr?.success && gr.saved > 0) {
                         const folder = gr.dir ? gr.dir.split(/[\\/]/).pop() : q;
                         let doneMsg = `${gr.saved} image${gr.saved > 1 ? 's' : ''} of "${q}" generated and saved to Downloads/${folder}/`;
-                        onProgress({ kind: 'media', mediaKind: 'image', paths: gr.paths || [], dir: gr.dir || '', total: gr.saved, label: `${gr.saved} image(s) of "${q}"` });
+                        onProgress({ kind: 'media', mediaKind: 'image', paths: gr.paths || [], dir: gr.dir || '', total: gr.saved, label: inRussian(`${gr.saved} image(s) of "${q}"`) });
                         onProgress({ kind: 'status', message: `✅ ${doneMsg}` });
                         allResults.push({ action, result: { success: true, info: { saved: gr.saved, dir: gr.dir } } });
                         if (actionQueue.length === 0) {
@@ -4748,7 +4759,7 @@ Answer with one word: ACTION, PAGE, WEB, or CHAT.`;
                           const folder = hr.dir ? hr.dir.split(/[\\/]/).pop() : q;
                           let doneMsg = `Magic done! ${hr.saved} images of "${q}" saved to Downloads/${folder}/`;
                           // miniaturas clicáveis no feed (clique → abre a pasta)
-                          onProgress({ kind: 'media', mediaKind: 'image', paths: hr.paths || [], dir: hr.dir || '', total: hr.saved, label: `${hr.saved} images of "${q}"` });
+                          onProgress({ kind: 'media', mediaKind: 'image', paths: hr.paths || [], dir: hr.dir || '', total: hr.saved, label: inRussian(`${hr.saved} images of "${q}"`) });
                           onProgress({ kind: 'status', message: `✅ ${doneMsg}` });
                           allResults.push({ action, result: { success: true, info: { saved: hr.saved, dir: hr.dir } } });
                           if (actionQueue.length === 0) {
@@ -5490,15 +5501,16 @@ const OPEN_FILE_RISK = 'opening a file that can run programs on your computer';
 // Formatadores do painel de downloads (tamanho, velocidade, tempo restante).
 function fmtSize(b?: number): string {
   if (!b) return '';
-  if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB';   // vídeo 4K passa de 1 GB
-  return b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB';
+  if (b >= 1073741824) return units((b / 1073741824).toFixed(2) + ' GB');   // vídeo 4K passa de 1 GB
+  return units(b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.round(b / 1024) + ' KB');
 }
 function fmtSpeed(bps?: number): string {
   if (!bps) return '';
-  return bps >= 1048576 ? (bps / 1048576).toFixed(1) + ' MB/s' : Math.round(bps / 1024) + ' KB/s';
+  return units(bps >= 1048576 ? (bps / 1048576).toFixed(1) + ' MB/s' : Math.round(bps / 1024) + ' KB/s');
 }
 function fmtEta(s?: number): string {
   if (s == null) return '';
+  if (getLang() === 'ru') return s >= 60 ? `${Math.floor(s / 60)} мин ${s % 60} с` : `${s} с`;
   return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60}s` : `${s}s`;
 }
 
@@ -5937,9 +5949,9 @@ const NEWS_EXTRACTOR_JS = `(function(){
       var sorted = lines.slice().sort(function(x,y){return y.length-x.length;});
       var title = sorted[0];
       if (!title || title.length < 16) continue;
-      var when = (lines.filter(function(l){ return /\\b(h[aá]\\s*\\d|min|hora|dia|semana|m[eê]s|ontem|hoje|\\d{1,2}\\/\\d{1,2})\\b/i.test(l) && l.length < 30; })[0]) || '';
+      var when = (lines.filter(function(l){ return /\\b(h[aá]\\s*\\d|min|hora|dia|semana|m[eê]s|ontem|hoje|\\d{1,2}\\/\\d{1,2})\\b|[а-яё]+ назад|вчера|сегодня/i.test(l) && l.length < 30; })[0]) || '';
       var source = (lines.filter(function(l){ return l !== title && l !== when && l.length >= 2 && l.length < 40 && !/^\\d/.test(l); })[0]) || '';
-      var key = title.slice(0,46).toLowerCase().replace(/[^a-z0-9]+/g,'');
+      var key = title.slice(0,46).toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu,'');
       if (!key || seen[key]) continue; seen[key] = 1;
       out.push({ title: title.slice(0,140), source: source, when: when, url: href });
       if (out.length > 40) break;

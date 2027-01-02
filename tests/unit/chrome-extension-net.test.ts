@@ -372,13 +372,13 @@ test('ícones: tamanho pelo cabeçalho (PNG/JPEG) ANTES de decodificar', () => {
   assert.ok(!iconBytesOk(Buffer.from('not an image at all, really not')));
 });
 
-test('diálogo de instalação: linhas das permissões novas (e textos em en/pt/es)', () => {
+test('diálogo de instalação: linhas das permissões novas (e textos em en/pt/es/ru)', () => {
   const r = permissionLineKeys(VPN_MANIFEST.permissions);
   assert.deepStrictEqual(r.keys, ['ext.perm.proxy', 'ext.perm.privacy', 'ext.perm.cookies', 'ext.perm.management', 'ext.perm.notifications']);
   assert.deepStrictEqual(r.rest, ['storage', 'tabs', 'webRequest', 'webRequestAuthProvider']);
   assert.deepStrictEqual(permissionLineKeys(undefined), { keys: [], rest: [] });
   const main = fs.readFileSync(path.join(import.meta.dirname, '../../src/main/main.ts'), 'utf8');
-  for (const k of [...r.keys, 'ext.selfUninstall.detail']) assert.strictEqual(main.split(`'${k}':`).length - 1, 3, k);
+  for (const k of [...r.keys, 'ext.selfUninstall.detail']) assert.strictEqual(main.split(`'${k}':`).length - 1, 4, k);
 });
 
 test('calço × main: todo evento que o main manda tem quem receba no calço', () => {

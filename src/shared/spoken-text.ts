@@ -1,6 +1,8 @@
 // Texto da IA → frases pra FALAR. Tela aguenta link, lista e emoji; ouvido não. Também decide o
 // idioma pela própria frase (a pessoa pode falar inglês com o Bah em português).
 
+import { myNameAsked } from './russian.ts';
+
 export type SpokenLang = 'en' | 'pt' | 'es';
 
 // Palavras comuns de cada idioma. As que existem em mais de um ("a", "me", "no") ficam de fora ou nos
@@ -24,12 +26,13 @@ export function detectSpokenLang(text: string, fallback: SpokenLang = 'en', marg
   return best;
 }
 
-const OTHER_LANG = /ingl[eê]s|english|espanhol|espa[nñ]ol|spanish|portugu|franc[eê]s|french|alem[aã]|german|italian|japon|japan|idioma|l[ií]ngua|language|tradu|translat/i;
+const OTHER_LANG = /ingl[eê]s|english|espanhol|espa[nñ]ol|spanish|portugu|franc[eê]s|french|alem[aã]|german|italian|japon|japan|idioma|l[ií]ngua|language|tradu|translat|английск|португальск|испанск|французск|немецк|итальянск|японск|китайск|украинск|перевед|перевод|язык/i;
 /** A pessoa falou de outro idioma ("como se diz isso em inglês?")? Então a resposta pode vir nele. */
 export const wantsOtherLang = (request: string): boolean => OTHER_LANG.test(request);
 
 /** O texto está claramente em outro idioma que não o da conversa? Título ou nome solto não conta. */
 export const isForeign = (text: string, lang: SpokenLang): boolean =>
+  (text.match(/\p{Script=Cyrillic}/gu)?.length ?? 0) * 2 > (text.match(/\p{L}/gu)?.length ?? 0) ||   // nenhuma voz do Bah lê russo
   text.split(/\s+/).length >= 4 && detectSpokenLang(text, lang, 3) !== lang;
 
 export const translatePrompt = (text: string, lang: SpokenLang): string =>
@@ -315,5 +318,5 @@ export const SPOKEN_REPLY_NOTE = `${SPOKEN_CHAT_NOTE} ` +
   'A question gets a spoken answer, never an opened site. navigate and new_tab are ONLY for when the user asks to open, see or use a site. ';
 
 /** "Tu sabe qual é o meu nome?": quem responde é o Bah, com o nome da conta do computador. A IA não recebe esse nome. */
-export const asksMyName = (msg: string): boolean =>
+export const asksMyName = (msg: string): boolean => myNameAsked(msg) ||
   /^\s*(?:(?:bah|ei|oi|ok|hey|e|ent[aã]o|me\s+diz|(?:(?:tu|voc[eê]|vc)\s+)?(?:sabe|sabes|lembra)(?:\s+me\s+dizer)?|do\s+you\s+(?:know|remember)|can\s+you\s+tell\s+me|(?:t[uú]\s+)?sabes)[\s,]+)*(?:(?:qual\s+(?:[eé]\s+|que\s+[eé]\s+)?)?(?:o\s+)?meu\s+nome|como\s+(?:[eé]\s+que\s+)?(?:eu\s+)?me\s+chamo|quem\s+(?:eu\s+sou|sou\s+eu)|(?:what(?:'s|\s+is)\s+)?my\s+name(?:\s+is)?|who\s+(?:i\s+am|am\s+i)|(?:cu[aá]l\s+es\s+)?mi\s+nombre|c[oó]mo\s+me\s+llamo|qui[eé]n\s+soy)\s*[?.!]*\s*$/iu.test(msg);

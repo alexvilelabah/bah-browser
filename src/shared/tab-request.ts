@@ -1,6 +1,8 @@
 // "Abre uma nova aba" dito na conversa: a aba abre lá em cima e a pessoa continua onde está, com o
 // mesmo chat. Só o pedido direto entra aqui; "abre uma aba e compra X" é tarefa, e segue para a IA.
 
+import { isRussian, tabAsked } from './russian.ts';
+
 const NUMBERS: Record<string, number> = {
   uma: 1, um: 1, a: 1, an: 1, one: 1, una: 1, outra: 1, another: 1, otra: 1, duas: 2, two: 2, dos: 2, 'três': 3, tres: 3, three: 3,
   quatro: 4, four: 4, cuatro: 4, cinco: 5, five: 5, seis: 6, six: 6, sete: 7, seven: 7, siete: 7, oito: 8, eight: 8, ocho: 8,
@@ -37,6 +39,8 @@ export interface TabRequest {
 /** last = o pedido anterior deste chat, se também foi de aba nova: aí "mais uma" e "outra" bastam. */
 export function newTabRequest(msg: string, last: TabRequest | null = null): TabRequest | null {
   const text = String(msg || '').trim();
+  const ru = isRussian(text) ? tabAsked(text) : null;
+  if (ru) return { count: 1, ...ru };
   let m = /\s/.test(text) ? NEW_TAB.exec(text) : null;   // "abas", sozinho, não pede nada
   let n = m ? count(m[1]) : 1, tail = m ? m.slice(2) : [];
   if (!m && last) {

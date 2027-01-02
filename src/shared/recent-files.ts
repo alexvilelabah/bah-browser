@@ -21,10 +21,14 @@ const KIND_WORDS: Array<[RegExp, string]> = [
   [/^(?:m[uú]sicas?|can[cç][aãoõ]\p{L}*|canci[oó]n(?:es)?|[aá]udios?|songs?|musics?|mp3)$/u, 'audio'],
   [/^(?:v[ií]deos?|filmes?|movies?|pel[ií]culas?)$/, 'video'],
   [/^(?:documentos?|documents?|pdfs?|planilhas?|spreadsheets?|livros?|books?)$/, 'document'],
+  [/^(?:фото|фотк\p{L}+|фотографи\p{L}+|картин\p{L}+|изображени\p{L}+)$/u, 'image'],
+  [/^(?:песн\p{L}+|музык\p{L}+|трек\p{L}*|аудио)$/u, 'audio'],
+  [/^(?:видео|ролик\p{L}*|фильм\p{L}*|клип\p{L}*)$/u, 'video'],
+  [/^(?:документ\p{L}*|пдф|таблиц\p{L}+|книг\p{L}+)$/u, 'document'],
 ];
 
 // Palavras do pedido que não dizem QUAL arquivo.
-const FILLER = /^(?:the|that|this|you|just|last|latest|file|downloaded?|que|esse|essa|este|esta|aquel[ea]|uma?|dos?|das?|voc[eê]|arquivo|[uú]ltim[oa]|baix(?:ou|ei|ada|ado|amos)|los|las|una|archivo|descarg\p{L}*)$/u;
+const FILLER = /^(?:the|that|this|you|just|last|latest|file|downloaded?|que|esse|essa|este|esta|aquel[ea]|uma?|dos?|das?|voc[eê]|arquivo|[uú]ltim[oa]|baix(?:ou|ei|ada|ado|amos)|los|las|una|archivo|descarg\p{L}*|это[тй]?|эт[иу]|тот|что|котор\p{L}+|файл\p{L}*|последн\p{L}+|скача\p{L}+|загруж\p{L}+|только)$/u;
 
 export const fileName = (p: string): string => String(p || '').split(/[\\/]/).pop() || '';
 const kindOf = (p: string) => Object.keys(KINDS).find(k => KINDS[k].test(p));
@@ -67,17 +71,19 @@ export function pickRecentFile(list: RecentFile[], which: string | undefined, in
 
 const GET = /(?:^|[^\p{L}])(?:baix(?:a|e|ar)|download|descarg\p{L}*|salv(?:a|e|ar)|save|get\s+me|ger(?:a|e|ar)|generate|genera)(?![\p{L}])/iu;
 const THEN_OPEN = /[\s,]+(?:e|and|y|depois|then|luego)\s+(?:(?:depois|then|luego|já|me)\s+)*(?:[aá]br[ae]|abrir|mostr[ae]|toc[ae]r?|toque|open|show|play|mu[eé]stra|p[oó]n)(?:me)?(?:la|lo)?(?:\s+(?:el[ae]s?|it|them|me|la|lo|[ao]s?|the|el|esse|essa|foto|imagem|imagen|photo|picture|m[uú]sica|song|canci[oó]n|v[ií]deo|arquivo|file|archivo|pra|para|mim|mi|m[ií]|for|a[ií]|aqui|depois|agora|now))*\s*[.!?]*$/iu;
+const GET_RU = /(?<!\p{L})(?:скача(?:й|йте|ть)|загрузи|сохрани|нарисуй|созда(?:й|ть)|сделай)(?!\p{L})/iu;
+const THEN_OPEN_RU = /[\s,]+(?:и|а\s+потом|потом|затем)\s+(?:сразу\s+|потом\s+)?(?:открой|покажи|включи|запусти)(?:\s+(?:мне|его|е[её]|их|фото|картинку|видео|песню|файл))*[\s.!]*$/iu;
 /** "baixa uma foto de gato E ABRE ELA": separa o pedido do "e abre", que senão virava parte da busca. */
 export function splitOpenAfter(command: string): { command: string; open: boolean } {
-  const m = command.match(THEN_OPEN);
+  const m = command.match(THEN_OPEN) || command.match(THEN_OPEN_RU);
   const rest = m ? command.slice(0, m.index).trim() : command;
-  return m && GET.test(rest) ? { command: rest, open: true } : { command, open: false };
+  return m && (GET.test(rest) || GET_RU.test(rest)) ? { command: rest, open: true } : { command, open: false };
 }
 
 const OPENS = /(?:^|[^\p{L}])(?:abr(?:e|a|ir)|mostr(?:a|e|ar)|toc(?:a|ar)|toque|open|show|play|reproduc\p{L}*|p[oó]n)(?![\p{L}])/iu;
 const GOTTEN = /(?:^|[^\p{L}])(?:baix(?:ou|ei|ado|ada|ados|adas|amos)|downloaded|descarg(?:ado|ada|aste|u[eé]))(?![\p{L}])/iu;
 /** "abre o vídeo que você baixou": é um arquivo do computador, não uma busca nova. */
-export const wantsDownloadedFile = (command: string): boolean => OPENS.test(command) && GOTTEN.test(command);
+export const wantsDownloadedFile = (command: string): boolean => (OPENS.test(command) && GOTTEN.test(command)) || /(?<!\p{L})(?:открой|покажи|включи)(?!\p{L}).*(?<!\p{L})(?:скача(?:л|ла|ли|нн\p{L}+)|загру(?:зил|зила|женн\p{L}+))(?!\p{L})/iu.test(command);
 
 // O nome quem escolhe é o site: sem aspas nem quebra de linha, e curto, pra não virar ordem pra IA.
 const promptName = (p: string) => fileName(p).replace(/["`\u0000-\u001f\u2028\u2029]+/g, ' ').slice(0, 80);

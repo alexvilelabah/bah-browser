@@ -384,10 +384,10 @@ const SANITIZED_CHAT_PROMPT = sanitizeForJson(CHAT_ASSISTANT_SYSTEM_PROMPT);
 // O agente fala com o usuário (thought/evaluation/report/resposta) no idioma da
 // UI, não no idioma da página. Setado pelo renderer via IPC (ai:set-lang). Default
 // pt (comportamento anterior). JSON keys, nomes de ação e URLs ficam em inglês.
-const LANG_NAMES: Record<string, string> = { en: 'English', pt: 'Brazilian Portuguese', es: 'Spanish' };
-let engineLang: 'en' | 'pt' | 'es' = 'pt';
+const LANG_NAMES: Record<string, string> = { en: 'English', pt: 'Brazilian Portuguese', es: 'Spanish', ru: 'Russian' };
+let engineLang = 'pt';
 export function setEngineLang(l: string): void {
-  if (l === 'en' || l === 'pt' || l === 'es') engineLang = l;
+  if (Object.hasOwn(LANG_NAMES, l)) engineLang = l;
 }
 function langSuffix(): string {
   return `\n\nLANGUAGE: Write your "thought", "evaluation", "reason"/report text and ANY message shown to the user in ${LANG_NAMES[engineLang]}, regardless of the page's language. Keep JSON keys, action/tool names and URLs in English.`;
